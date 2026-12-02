@@ -522,6 +522,18 @@ class SourceProviderChoices(models.TextChoices):
     LOCAL = 'LOCAL', _('Local')
 
 
+class MediaStatus(models.TextChoices):
+    """
+    Media indexing status: where a file is in vector indexing after its Postgres save.
+    Commons writes QUEUED and PROCESSING; Vector service callbacks write the rest.
+    """
+    QUEUED = 'QUEUED', _('Saved, waiting to index')
+    PROCESSING = 'PROCESSING', _('Sending to search')
+    EMBEDDING = 'EMBEDDING', _('Indexing for search')
+    COMPLETED = 'COMPLETED', _('Ready, searchable')
+    FAILED = 'FAILED', _('Indexing failed')
+
+
 class UserTypeChoices(models.TextChoices):
     GUEST = 'guest', _('Guest')
     AUTH = 'auth', _('Authenticated')

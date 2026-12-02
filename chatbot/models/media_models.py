@@ -2,7 +2,7 @@ import os
 import base64
 from django.db import models
 from chatbot.models import Profile, CompanyBot, MediaTemplateChoices, PDFStrategyChoices, Tag, \
-    FileTypeChoices, Company, MediaTypeChoices, FileDisplayMode, SourceProviderChoices
+    FileTypeChoices, Company, MediaTypeChoices, FileDisplayMode, SourceProviderChoices, MediaStatus
 from shikshalokam.models.enums import PriorityChoices
 from django.contrib.postgres.indexes import GinIndex
 from django.contrib.postgres.search import SearchVector, TrigramSimilarity
@@ -197,9 +197,18 @@ class Media(models.Model):
         upload_to=get_thumbnail_upload_path, max_length=1000, null=True, blank=True,
         help_text="Auto-generated preview thumbnail"
     )
+    # Media indexing status. failed_stage and failed_reason are set only while status is FAILED;
+    # failed_reason is for developers and is never shown to users.
+    status = models.CharField(
+        max_length=20, choices=MediaStatus.choices, null=True, blank=True, db_index=True
+    )
+    failed_stage = models.CharField(max_length=20, choices=MediaStatus.choices, null=True, blank=True)
+    failed_reason = models.TextField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    history = HistoricalRecords(excluded_fields=['source_provider'])
+    history = HistoricalRecords(
+        excluded_fields=['source_provider', 'status', 'failed_stage', 'failed_reason']
+    )
 
     def __str__(self):
         return self.name
