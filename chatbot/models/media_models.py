@@ -204,10 +204,14 @@ class Media(models.Model):
     )
     failed_stage = models.CharField(max_length=20, choices=MediaStatus.choices, null=True, blank=True)
     failed_reason = models.TextField(null=True, blank=True)
+    # Repository import that saved this file, so its indexing failures can mark the repository PARTIAL
+    repository = models.ForeignKey(
+        'Repository', on_delete=models.SET_NULL, null=True, blank=True, related_name='media_files'
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     history = HistoricalRecords(
-        excluded_fields=['source_provider', 'status', 'failed_stage', 'failed_reason']
+        excluded_fields=['source_provider', 'status', 'failed_stage', 'failed_reason', 'repository']
     )
 
     def __str__(self):

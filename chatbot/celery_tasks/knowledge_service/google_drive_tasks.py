@@ -128,7 +128,7 @@ def process_google_drive_import(
     from googleapiclient.discovery import build
     from googleapiclient.errors import HttpError
 
-    from chatbot.models import Company
+    from chatbot.models import Company, Media
     from chatbot.models.repository_models import Repository
     from chatbot.views.Media.google_drive_integration import (
         download_drive_file,
@@ -137,6 +137,7 @@ def process_google_drive_import(
         is_drive_file_public,
         probe_drive_item_access,
         resolve_company_from_import,
+        roll_up_repository_indexing_failures,
         upsert_repository_from_drive_import,
     )
 
@@ -404,7 +405,18 @@ def process_google_drive_import(
 
     success_count = sum(1 for result in processed_results if result.get('success'))
     failed_count = len(processed_results) - success_count
-    final_status = CONSTANTS.COMPLETED if success_count else CONSTANTS.FAILED
+    # Unsupported files were skipped before processing, so they never count as failed.
+    if not success_count:
+        final_status = CONSTANTS.FAILED
+        error_message = MESSAGES.DRIVE_IMPORT_ALL_FAILED_MESSAGE
+    elif failed_count:
+        final_status = CONSTANTS.PARTIAL
+        error_message = MESSAGES.DRIVE_IMPORT_PARTIAL_MESSAGE.format(
+            failed_count=failed_count, total_count=len(processed_results)
+        )
+    else:
+        final_status = CONSTANTS.COMPLETED
+        error_message = None
 
     repository = upsert_repository_from_drive_import(
         folder_url=folder_url,
@@ -413,10 +425,16 @@ def process_google_drive_import(
         repository_id=repository_id,
         status=final_status,
         total_resources=len(all_files),
-        error_message='All files failed to import.' if not success_count else None,
+        error_message=error_message,
         created_by=user_profile,
         updated_by=user_profile,
     )
+    if repository:
+        # Link the saved files to the repository, so an indexing failure reported later rolls up to it
+        media_ids = [result['media_id'] for result in processed_results if result.get('media_id')]
+        Media.objects.filter(id__in=media_ids).update(repository=repository)
+        # Counts the indexing failures the Vector service reported while the import was running
+        final_status = roll_up_repository_indexing_failures(repository.id) or final_status
 
     _set_import_status(session_id, {
         'status': final_status,

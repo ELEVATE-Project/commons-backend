@@ -3,6 +3,8 @@ ONE_DRIVE = 'ONE_DRIVE'
 LOCAL = 'LOCAL'
 COMPLETED = 'COMPLETED'
 FAILED = 'FAILED'
+# Repository import status when some files of the import failed and the rest succeeded.
+PARTIAL = 'PARTIAL'
 REPOSITORY_LISTING_MAX_PAGE_SIZE = 100
 GOOGLE_DRIVE_DOWNLOAD_URL_PREFIX = 'https://drive.google.com/uc?export=download&id='
 FILE_NOT_FOUND = 'NOT_FOUND'
