@@ -107,6 +107,7 @@ def _format_item_for_save(item, organization_slug):
         'images': item.get('images') or [],
         'source_url': item.get('source_url'),
         'source_provider': item.get('source_provider'),
+        'repository_id': item.get('repository_id'),
         'source_folder_url': item.get('source_folder_url'),
         'source_file_id': item.get('source_file_id'),
     }
@@ -370,6 +371,7 @@ def process_google_drive_import(
                 'organization_id': company.id if company else None,
                 'source_url': file_url,
                 'source_provider': CONSTANTS.GOOGLE_DRIVE,
+                'repository_id': repository_id,
                 'source_folder_url': folder_url,
                 'source_file_id': file_id,
                 'file_key': file_key,

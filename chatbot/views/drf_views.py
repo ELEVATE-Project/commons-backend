@@ -3,6 +3,7 @@ from math import ceil
 from urllib.parse import urlencode
 from rest_framework import generics
 from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated
 from rest_framework import status
 from chatbot.filter.drf_filter import ChatSessionProfileFilter
 from chatbot.models import ChatSession, BotVernacular, SessionFlowName, ChatType
@@ -200,6 +201,7 @@ class FlowConnectionInfoView(generics.GenericAPIView):
 
 
 class RepositoryListView(generics.ListAPIView):
+    permission_classes = [IsAuthenticated]
     serializer_class = RepositorySerializer
 
     def get_queryset(self):
@@ -281,4 +283,39 @@ class RepositoryListView(generics.ListAPIView):
                 "data" : serializer.data,
                 "count" : total_count
             }
+        })
+
+
+class RepositoryDetailView(RepositoryListView):
+    """Use the listing's access scope for both preview and deletion."""
+    http_method_names = ['get', 'delete', 'head', 'options']
+
+    def get(self, request, *args, **kwargs):
+        from chatbot.utils.repository_deletion import repository_files
+        repository = self.get_object()
+        files = repository_files(repository, request)
+        return Response({
+            'message': 'Repository files fetched successfully.',
+            'result': {
+                'repository': self.get_serializer(repository).data,
+                'data': list(files.values('id', 'name', 'url', 'media_type', 'parent_id')),
+                'count': files.count(),
+                'legacy_lookup': not repository.files_tracked,
+            },
+        })
+
+    def delete(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.shortcuts import get_object_or_404
+        from chatbot.utils.repository_deletion import repository_files, delete_repository
+
+        with transaction.atomic():
+            repository = get_object_or_404(self.get_queryset().select_for_update(), pk=kwargs['pk'])
+            self.check_object_permissions(request, repository)
+            files = repository_files(repository, request)
+            repository_id = str(repository.pk)
+            deleted_count = delete_repository(repository, files)
+        return Response({
+            'message': 'Repository and its imported files deleted successfully.',
+            'result': {'id': repository_id, 'deleted_files': deleted_count},
         })

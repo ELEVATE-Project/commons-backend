@@ -154,6 +154,10 @@ class Media(models.Model):
     name = models.CharField(max_length=1000)
     organization = models.ForeignKey(Company, on_delete=models.CASCADE, null=True, blank=True)
     url = models.URLField(max_length=1000, null=True, blank=True)
+    repository = models.ForeignKey(
+        'Repository', on_delete=models.CASCADE, null=True, blank=True,
+        related_name='files',
+    )
     source_provider = models.CharField(
         max_length=100,
         choices=SourceProviderChoices.choices,
@@ -199,7 +203,7 @@ class Media(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    history = HistoricalRecords(excluded_fields=['source_provider'])
+    history = HistoricalRecords(excluded_fields=['source_provider', 'repository'])
 
     def __str__(self):
         return self.name
@@ -294,6 +298,9 @@ class MediaTemplate(models.Model):
 
 @receiver(pre_delete, sender=Media)
 def delete_media_from_vector_db_signal(sender, instance, **kwargs):
+    from chatbot.utils.repository_deletion import cleaned_media_ids
+    if instance.pk in cleaned_media_ids.get():
+        return
     from chatbot.celery_tasks.knowledge_service.media_tasks import delete_from_vector_db
 
     try:
