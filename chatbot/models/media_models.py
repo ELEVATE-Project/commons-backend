@@ -1,13 +1,16 @@
 import os
 import base64
 from django.db import models
+from django.db.models import Case, F, Value, When
 from chatbot.models import Profile, CompanyBot, MediaTemplateChoices, PDFStrategyChoices, Tag, \
     FileTypeChoices, Company, MediaTypeChoices, FileDisplayMode, SourceProviderChoices, MediaStatus
+from chatbot.constants.constants import MEDIA_FAILED_REASON_MAX_LENGTH
 from shikshalokam.models.enums import PriorityChoices
 from django.contrib.postgres.indexes import GinIndex
 from django.contrib.postgres.search import SearchVector, TrigramSimilarity
 from simple_history.models import HistoricalRecords
 from chatbot.celery_tasks.knowledge_service.media_tasks import save_in_vector_db
+from chatbot.utils.database_util import VECTOR_CALLBACK_ENABLED
 import time
 from django.utils.text import slugify
 from django.db.models.signals import pre_delete
@@ -82,6 +85,12 @@ class Media(models.Model):
             except Media.DoesNotExist:
                 pass
 
+        if VECTOR_CALLBACK_ENABLED:
+            # Every save indexes the file again, so its indexing status starts again at QUEUED
+            self.status = MediaStatus.QUEUED
+            self.failed_stage = None
+            self.failed_reason = None
+
         super().save(*args, **kwargs)
 
         if is_new or file_changed:
@@ -107,11 +116,35 @@ class Media(models.Model):
             except Exception as e:
                 print(f"Error deleting from vector DB for media_id {self.id}: {str(e)}")
                 status_code = 500
+                if VECTOR_CALLBACK_ENABLED:
+                    # The file is not indexed again, so it must not stay QUEUED
+                    Media.update_status(self.id, MediaStatus.FAILED, self.updated_at,
+                                        reason=f"Indexing was not started: {e}")
             # task = update_in_vector_db.apply_async(args=(self.id, company_slug), countdown=1)
             return
 
     def delete(self, *args, **kwargs):
         super().delete(*args, **kwargs)
+
+    @classmethod
+    def update_status(cls, media_id, new_status, run_ref, reason=None):
+        """
+        Write the indexing status of one save of the file, from Commons or a Vector service callback.
+        run_ref is the updated_at the file was sent with, so a report from an older save matches no row.
+        Written with update(), because save() would index the file again. Returns False when nothing
+        was written.
+        """
+        changes = {'status': new_status, 'failed_stage': None, 'failed_reason': None}
+        if new_status == MediaStatus.FAILED:
+            # The stage is the one the file was in: EMBEDDING once that was reported, else PROCESSING.
+            # A repeated FAILED report keeps the stage of the first.
+            changes['failed_stage'] = Case(
+                When(status=MediaStatus.FAILED, then=F('failed_stage')),
+                When(status=MediaStatus.EMBEDDING, then=Value(MediaStatus.EMBEDDING)),
+                default=Value(MediaStatus.PROCESSING),
+            )
+            changes['failed_reason'] = (reason or '')[:MEDIA_FAILED_REASON_MAX_LENGTH]
+        return cls.objects.filter(id=media_id, updated_at=run_ref).update(**changes) > 0
 
     @classmethod
     def find_trigram_similar(
