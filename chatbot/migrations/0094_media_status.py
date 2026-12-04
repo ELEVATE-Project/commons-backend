@@ -2,11 +2,11 @@ from django.db import migrations, models
 
 
 MEDIA_STATUS_CHOICES = [
-    ('QUEUED', 'Saved, waiting to index'),
-    ('PROCESSING', 'Sending to search'),
-    ('EMBEDDING', 'Indexing for search'),
-    ('COMPLETED', 'Ready, searchable'),
-    ('FAILED', 'Indexing failed'),
+    ('QUEUED', 'Queued'),
+    ('PROCESSING', 'Processing'),
+    ('EMBEDDING', 'Embedding'),
+    ('COMPLETED', 'Completed'),
+    ('FAILED', 'Failed'),
 ]
 
 
