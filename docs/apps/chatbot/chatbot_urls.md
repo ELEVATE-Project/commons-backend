@@ -33,3 +33,29 @@ The chatbot application exposes several HTTP API endpoints and WebSocket routes 
 This routing setup provides comprehensive access to chatbot functionalities both synchronously over HTTP and asynchronously via WebSocket for real-time communication.
 
 ---
+
+## Repository preview and deletion
+
+- `GET /api/repositories/` lists repositories visible to the authenticated user.
+- `GET /api/repositories/<uuid>/` returns `result.repository`, `result.data`
+  (imported files and nested extracted documents), `result.count`, and
+  `result.legacy_lookup` for the deletion confirmation.
+- `DELETE /api/repositories/<uuid>/` removes those media records, their stored
+  assets, vector entries, and the repository. Returns `result.id` and
+  `result.deleted_files`. Original Google Drive files are preserved.
+
+All three endpoints use the same organization/creator scope; superusers can
+access all repositories. Session-authenticated deletion requires a CSRF token.
+Active imports return 409. Cleanup failures return 502 and retain database
+records for retry; some external files/vectors may already have been removed.
+
+Apply migration `chatbot.0094_repository_files` before deploying the updated
+backend and import workers. New imports persist repository membership. Older
+imports require a connected Google Drive session to match current folder file
+IDs within the same organization. Files moved or removed from Drive since their
+original import cannot be recovered by this lookup; the preview displays this
+limitation. A failed or inaccessible folder listing prevents deletion.
+
+Failed repositories can be deleted without Google Drive access. For failed legacy
+imports, only directly linked media and their descendants are cleaned up; unlinked
+media and vector data remain. The confirmation dialog explains this limitation.

@@ -106,7 +106,7 @@ def delete_single_file(media_id, company_slug=None):
         'accept': 'application/json',
         'internal_access_token': INTERNAL_ACCESS_TOKEN,
     }
-    response = requests.request("DELETE", url, headers=headers, params=params)
+    response = requests.request("DELETE", url, headers=headers, params=params, timeout=60)
     print("deleted: ", response.json())
     return response.status_code, response.text
 
