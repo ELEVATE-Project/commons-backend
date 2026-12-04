@@ -3,6 +3,8 @@ ONE_DRIVE = 'ONE_DRIVE'
 LOCAL = 'LOCAL'
 COMPLETED = 'COMPLETED'
 FAILED = 'FAILED'
+# Repository import status when some files of the import failed and the rest succeeded.
+PARTIAL = 'PARTIAL'
 REPOSITORY_LISTING_MAX_PAGE_SIZE = 100
 GOOGLE_DRIVE_DOWNLOAD_URL_PREFIX = 'https://drive.google.com/uc?export=download&id='
 FILE_NOT_FOUND = 'NOT_FOUND'
@@ -54,6 +56,8 @@ THEME_MAPPING_TIMEOUT_MS = 120000
 THEME_MAPPING_POLL_MS = 2000
 VECTOR_DB_VERIFY_TIMEOUT_SECONDS = 30
 VECTOR_DB_UPLOAD_TIMEOUT_SECONDS = 300
+# Longest Media.failed_reason kept from a Vector service callback
+MEDIA_FAILED_REASON_MAX_LENGTH = 2000
 MAX_BIGINT = (2 ** 63) - 1
 PORTAL_STATIC_PATH = '/chatbot/static/portal/'
 PORTAL_STATIC_PATH_PREFIXES = (PORTAL_STATIC_PATH.lstrip('/'), 'static/portal/')

@@ -4,7 +4,8 @@ from chatbot.views.Media import drive_upload
 from chatbot.views.Media.media_tracking_views import MediaViewTrackAPIView, MediaDownloadTrackAPIView, \
     SolutionDownloadTrackView
 from chatbot.views.Media.save_views import BatchMediaSaveView, BatchMediaRetrySaveView
-from chatbot.views.Media.status_views import BatchMediaTaskStatusView, VectorDBTaskStatusView
+from chatbot.views.Media.status_views import BatchMediaTaskStatusView, VectorDBTaskStatusView, \
+    VectorIndexingCallbackView
 from chatbot.views.Media.upload_views import BatchMediaUploadView
 
 from chatbot.views.Media.document_upload_view import DocumentUploadView 
@@ -136,6 +137,7 @@ urlpatterns = [
     path('admin/media/retry-save/', BatchMediaRetrySaveView.as_view(), name='chatbot_media_retry_save'),
 
     path('admin/media/vector-db-task-status/', VectorDBTaskStatusView.as_view(), name='chatbot_media_vector_db_task_status'),
+    path('api/media/vector-callback/', VectorIndexingCallbackView.as_view(), name='media_vector_callback'),
 
     # generic batch upload URLs
     path('admin/<str:app_label>/<str:model_name>/batch-upload/', GenericBatchUploadView.as_view(),

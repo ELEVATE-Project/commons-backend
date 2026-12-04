@@ -1,15 +1,24 @@
+import hmac
 import logging
 from django.contrib.admin.views.decorators import staff_member_required
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.decorators import method_decorator
 from django.http import JsonResponse
 from django.views import View
-from chatbot.models import Tag, Profile, TagSourceChoices, TagChoices
+from django.views.decorators.csrf import csrf_exempt
+from chatbot.models import Tag, Profile, TagSourceChoices, TagChoices, Media, MediaStatus
 import json
 from chatbot.utils.knowledge_service.auto_tag_utils import TagProcessor
 from chatbot.utils.knowledge_service.base_task_utils import determine_media_type_from_url
 from chatbot.utils.knowledge_service.media_utils import get_media_type_from_ai_data, build_key_values
+# Sent to the Vector service with each file; it comes back in the X-Callback-Token header of each callback
+from chatbot.utils.database_util import VECTOR_CALLBACK_TOKEN
 
 logger = logging.getLogger('django')
+
+# Statuses the Vector service may report; QUEUED is never reported by it
+VECTOR_CALLBACK_STATUSES = (MediaStatus.PROCESSING, MediaStatus.EMBEDDING, MediaStatus.COMPLETED, MediaStatus.FAILED)
 
 
 @method_decorator(staff_member_required, name='dispatch')
@@ -463,3 +472,53 @@ class ThemeMappingStatusView(View):
 
         except Exception as e:
             return JsonResponse({'success': False, 'error': str(e)}, status=400)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class VectorIndexingCallbackView(View):
+    """
+    The Vector service reports a file's indexing status here at each stage of an async_mode upload.
+    Body: media_id, status, run_ref (the updated_at the file was sent with) and, for FAILED, reason.
+    A valid call always gets 200, also when it is ignored, so the Vector service doesn't retry it.
+    """
+
+    def post(self, request):
+        token = request.headers.get('X-Callback-Token', '')
+        # With no token configured every call is refused, so the endpoint is never open
+        if not VECTOR_CALLBACK_TOKEN or not hmac.compare_digest(token.encode(), VECTOR_CALLBACK_TOKEN.encode()):
+            return JsonResponse({'error': 'Invalid callback token'}, status=401)
+
+        try:
+            body = json.loads(request.body)
+            media_id = int(body['media_id'])
+            new_status = MediaStatus(body['status'])
+            run_ref = parse_datetime(body['run_ref'])
+            reason = body.get('reason')
+        except (ValueError, KeyError, TypeError):
+            return JsonResponse({'error': 'Invalid callback body'}, status=400)
+        if new_status not in VECTOR_CALLBACK_STATUSES or run_ref is None or timezone.is_naive(run_ref):
+            return JsonResponse({'error': 'Invalid callback body'}, status=400)
+
+        reason = str(reason) if reason is not None else None
+        applied = Media.update_status(media_id, new_status, run_ref, reason=reason)
+        media = Media.objects.filter(id=media_id).values(
+            'status', 'failed_stage', 'failed_reason', 'repository_id'
+        ).first() or {}
+
+        if applied and new_status == MediaStatus.FAILED:
+            logger.error(
+                f"[VectorCallback] media_id={media_id} indexing FAILED at {media.get('failed_stage')}: {reason}"
+            )
+            if media.get('repository_id'):
+                from chatbot.views.Media.google_drive_integration import roll_up_repository_indexing_failures
+                roll_up_repository_indexing_failures(media['repository_id'])
+        else:
+            logger.info(f"[VectorCallback] media_id={media_id} status={new_status} applied={applied}")
+
+        return JsonResponse({
+            'applied': applied,
+            'media_id': media_id,
+            'status': media.get('status'),
+            'failed_stage': media.get('failed_stage'),
+            'failed_reason': media.get('failed_reason'),
+        })

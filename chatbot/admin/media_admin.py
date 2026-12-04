@@ -9,7 +9,7 @@ from chatbot.form.media.media_form import MediaAdminForm
 from chatbot.models import Tag, Profile, TagChoices, TagSourceChoices
 from chatbot.models.media_models import Media, KeyValue, MediaImage
 from chatbot.models.theme_models import MediaSecondaryTheme
-from chatbot.models.enums import FileDisplayMode, ProfileType
+from chatbot.models.enums import FileDisplayMode, ProfileType, MediaStatus, MEDIA_STATUS_NOT_TRACKED_LABEL
 from simple_history.admin import SimpleHistoryAdmin
 from chatbot.utils.knowledge_service.cache_manager import GetCachedItemView
 from chatbot.views.Media.extract_views import BatchMediaExtractView, BatchMediaRetryExtractView
@@ -64,6 +64,22 @@ class MediaOrganizationFilter(admin.SimpleListFilter):
         return queryset
 
 
+class MediaIndexingStatusFilter(admin.SimpleListFilter):
+    title = 'Indexing status'
+    parameter_name = 'status'
+    NOT_TRACKED = 'none'
+
+    def lookups(self, request, model_admin):
+        return [*MediaStatus.choices, (self.NOT_TRACKED, MEDIA_STATUS_NOT_TRACKED_LABEL)]
+
+    def queryset(self, request, queryset):
+        if self.value() == self.NOT_TRACKED:
+            return queryset.filter(status__isnull=True)
+        if self.value():
+            return queryset.filter(status=self.value())
+        return queryset
+
+
 class KeyValueInline(admin.TabularInline):
     model = KeyValue
     extra = 1
@@ -100,12 +116,13 @@ class MediaAdmin(SimpleHistoryAdmin, admin.ModelAdmin):
     form = MediaAdminForm
     list_display = (
         'file_name', 'get_title', 'primary_theme', 'get_organization',
-        'media_type', 'source_provider', 'display_mode', 'parent__name', 'view_count', 'download_count',
-        'updated_at', 'created_at'
+        'media_type', 'source_provider', 'display_mode', 'indexing_status', 'parent__name', 'view_count',
+        'download_count', 'updated_at', 'created_at'
     )
     list_filter = (
         CustomAdvanceDateFilter,
         'display_mode',
+        MediaIndexingStatusFilter,
         'source_provider',
         MediaOrganizationFilter,
         'name',
@@ -154,6 +171,13 @@ class MediaAdmin(SimpleHistoryAdmin, admin.ModelAdmin):
 
     get_organization.short_description = 'Organization'
     get_organization.admin_order_field = 'organization__name'
+
+    @admin.display(description='Indexing status', ordering='status')
+    def indexing_status(self, obj):
+        label = MediaStatus.label_for(obj.status)
+        if obj.status == MediaStatus.FAILED and obj.failed_stage:
+            return f"{label} (stage: {MediaStatus.label_for(obj.failed_stage)})"
+        return label
 
     def get_queryset(self, request):
         """Optimize queries by prefetching related objects"""
