@@ -2,7 +2,7 @@ from celery import shared_task
 import os
 from chatbot.models import LLMProvider
 from chatbot.utils.database_util import update_single_file, delete_single_file, upsert_single_file, \
-    is_document_indexed
+    is_document_indexed, VECTOR_CALLBACK_ENABLED
 import logging
 
 from chatbot.utils.knowledge_service.openai_vector_store.vector_store_utils import upload_file_to_openai, \
@@ -72,6 +72,26 @@ def prepare_vector_db_data(media_id, company_slug=None):
     return media, file_name, file_content, metadata
 
 
+def record_indexing_reply(media, status_code, response_text):
+    """
+    Set the file's indexing status from the reply to sending it, when statuses are on; returns status_code.
+    202: the Vector service indexes in the background, and its callbacks set the status.
+    Any other 2xx: the file is indexed. Anything else: FAILED, which can mark its repository PARTIAL.
+    """
+    if not VECTOR_CALLBACK_ENABLED or status_code == 202:
+        return status_code
+    from chatbot.models import Media, MediaStatus
+    if isinstance(status_code, int) and 200 <= status_code < 300:
+        Media.update_status(media.id, MediaStatus.COMPLETED, media.updated_at)
+    elif Media.update_status(media.id, MediaStatus.FAILED, media.updated_at,
+                             reason=f"Vector DB returned status {status_code}: {response_text}"):
+        logger.error(f"[VectorIndex] media_id={media.id} indexing FAILED: {status_code} {response_text}")
+        if media.repository_id:
+            from chatbot.views.Media.google_drive_integration import roll_up_repository_indexing_failures
+            roll_up_repository_indexing_failures(media.repository_id)
+    return status_code
+
+
 @shared_task
 def save_in_vector_db(media_id, company_slug=None):
     print(f"Save in vector for media_id: {media_id}, company_slug: {company_slug}")
@@ -79,17 +99,21 @@ def save_in_vector_db(media_id, company_slug=None):
         media_id=media_id,
         company_slug=company_slug
     )
+    if VECTOR_CALLBACK_ENABLED:
+        from chatbot.models import Media, MediaStatus
+        Media.update_status(media.id, MediaStatus.PROCESSING, media.updated_at)
+
     if media and media.company_bot and media.company_bot.provider == LLMProvider.OPENAI:
         status_code, upload_response = upload_file_to_openai(
             file_name=file_name, file_content=file_content
         )
         if status_code != 200 or not upload_response:
-            return 500
+            return record_indexing_reply(media, 500, 'OpenAI file upload failed')
 
         file_id = upload_response.get("id")
         if not file_id:
             logger.error("OpenAI upload succeeded but file_id missing")
-            return 500
+            return record_indexing_reply(media, 500, 'OpenAI upload succeeded but file_id missing')
 
         from chatbot.models.media_models import Media
         Media.objects.filter(id=media.id).update(
@@ -101,11 +125,11 @@ def save_in_vector_db(media_id, company_slug=None):
             media=media, metadata=metadata
         )
 
-        return status_code
+        return record_indexing_reply(media, status_code, vector_response)
     else:
         status_code, response_text = upsert_single_file(file_name, file_content, metadata, media)
         print(status_code, response_text)
-        return status_code
+        return record_indexing_reply(media, status_code, response_text)
 
 
 @shared_task
