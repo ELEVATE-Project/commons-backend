@@ -2,6 +2,7 @@
 from contextvars import ContextVar
 from urllib.parse import parse_qs, urlparse
 
+from django.db import transaction
 from rest_framework.exceptions import APIException
 
 cleaned_media_ids = ContextVar('repository_cleaned_media_ids', default=frozenset())
@@ -47,6 +48,8 @@ def repository_files(repository, request):
 
     ids = set(Media.objects.filter(repository=repository).values_list('pk', flat=True))
     if not repository.files_tracked:
+        from chatbot.models.repository_models import Repository
+
         # Older imports did not retain the folder association. Resolve only
         # unassigned Google Drive files in this organization, never by name.
         from chatbot.views.Media.google_drive_integration import (
@@ -60,6 +63,21 @@ def repository_files(repository, request):
             if not folder_id:
                 raise RepositoryConflict('The repository has an invalid Google Drive folder URL.')
             remote_ids = {item['id'] for item in get_all_files_in_folder(service, folder_id, strict=True)}
+            # A Drive file can occur in multiple legacy imports, potentially
+            # for different bots. Only a unique repository match establishes
+            # ownership of an unassigned Media row.
+            other_repositories = Repository.objects.filter(
+                org_id=repository.org_id,
+                provider_type=constants.GOOGLE_DRIVE,
+                files_tracked=False,
+            ).exclude(pk=repository.pk)
+            for root_link in other_repositories.values_list('root_link', flat=True):
+                other_folder_id = extract_folder_id(root_link)
+                if not other_folder_id:
+                    raise RepositoryConflict('A legacy repository has an invalid Google Drive folder URL.')
+                remote_ids.difference_update(
+                    item['id'] for item in get_all_files_in_folder(service, other_folder_id, strict=True)
+                )
         except RepositoryConflict:
             raise
         except Exception as exc:
@@ -80,10 +98,13 @@ def repository_files(repository, request):
     return Media.objects.filter(pk__in=ids).order_by('id')
 
 
+@transaction.atomic
 def delete_repository(repository, files):
     from chatbot.celery_tasks.knowledge_service.media_tasks import delete_from_vector_db
 
-    media = list(files)
+    # Wait for vector writers and keep queued writers blocked until the rows
+    # are removed. Use a fresh queryset even if the preview evaluated files.
+    media = list(files.select_for_update().order_by('pk'))
     # Do not delete database records until every external cleanup succeeds.
     # External deletion is idempotent; a partial failure can be retried.
     try:

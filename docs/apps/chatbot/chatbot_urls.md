@@ -56,6 +56,11 @@ IDs within the same organization. Files moved or removed from Drive since their
 original import cannot be recovered by this lookup; the preview displays this
 limitation. A failed or inaccessible folder listing prevents deletion.
 
-Failed repositories can be deleted without Google Drive access. For failed legacy
-imports, only directly linked media and their descendants are cleaned up; unlinked
-media and vector data remain. The confirmation dialog explains this limitation.
+Failed legacy repositories (`files_tracked=False`) also require a connected Google
+Drive session and undergo the full legacy folder lookup for preview and deletion.
+Without a connection, both endpoints return 409 with code
+`google_drive_connection_required`; the UI prompts the user to connect Drive.
+After a successful lookup, the confirmation lists the resolved files and shows
+the same legacy lookup limitation described above. Repositories with
+`files_tracked=True`, including failed imports, use linked media and their
+descendants without requiring Google Drive access.
