@@ -57,6 +57,15 @@
 </div>
 
 
+<dialog id="repository-loading-dialog" aria-labelledby="repository-loading-message">
+    <div class="repository-deleted-body" role="status">
+        <div class="success-spinner" aria-hidden="true">
+            <span class="success-spinner__sweep"></span>
+        </div>
+        <p id="repository-loading-message">Loading repository files…</p>
+    </div>
+</dialog>
+
 <dialog id="delete-repository-dialog" aria-labelledby="delete-repository-title">
     <h2 id="delete-repository-title">Delete repository</h2>
     <div class="delete-repository-body">
@@ -81,7 +90,6 @@
         </form>
     </div>
 </dialog>
-<p id="repository-action-message" role="status"></p>
 <dialog id="repository-error-dialog" aria-labelledby="repository-error-title" aria-describedby="repository-error-message">
     <h2 id="repository-error-title">Unable to delete repository</h2>
     <div class="repository-deleted-body">
@@ -93,6 +101,7 @@
     </div>
 </dialog>
 
+{% include 'includes/drive_spinner_styles.html' %}
 <style>
 #repository-connect-drive:not([hidden]) {
     display: block;
@@ -110,6 +119,7 @@
     background: #2f586d;
 }
 
+#repository-loading-dialog,
 #repository-deleted-dialog,
 #repository-error-dialog,
 #delete-repository-dialog {
@@ -124,6 +134,7 @@
     box-shadow: 0 5px 15px rgba(0,0,0,0.3);
 }
 
+#repository-loading-dialog::backdrop,
 #repository-deleted-dialog::backdrop,
 #repository-error-dialog::backdrop,
 #delete-repository-dialog::backdrop {
@@ -144,6 +155,7 @@
     text-align: center;
 }
 
+#repository-loading-message,
 #repository-deleted-message,
 #repository-error-message {
     margin: 0 0 25px;
@@ -430,11 +442,12 @@ document.addEventListener('DOMContentLoaded', function () {
     const errorDialog = document.getElementById('repository-error-dialog');
     const confirmDelete = document.getElementById('confirm-repository-delete');
     const cancelDelete = document.getElementById('cancel-repository-delete');
-    const actionMessage = document.getElementById('repository-action-message');
+    const loadingDialog = document.getElementById('repository-loading-dialog');
+    loadingDialog.addEventListener('cancel', event => event.preventDefault());
     let selectedRepository = null;
     let deleting = false;
     function showDeletionError(message, code) {
-        actionMessage.textContent = '';
+        if (loadingDialog.open) loadingDialog.close();
         if (dialog.open) dialog.close();
         document.getElementById('repository-error-message').textContent = message;
         const needsConnection = code === 'google_drive_connection_required';
@@ -448,9 +461,10 @@ document.addEventListener('DOMContentLoaded', function () {
         if (deleting) event.preventDefault();
     });
     async function previewDeletion(repo, button) {
+        if (loadingDialog.open) return;
         button.disabled = true;
-        actionMessage.textContent = 'Loading repository files…';
         try {
+            loadingDialog.showModal();
             const response = await fetch(`/api/repositories/${encodeURIComponent(repo.id)}/`, {
                 headers: {'Accept': 'application/json'}
             });
@@ -472,7 +486,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 item.textContent = 'No imported files found.';
                 list.appendChild(item);
             }
-            actionMessage.textContent = '';
+            loadingDialog.close();
             dialog.showModal();
         } catch (error) {
             showDeletionError(error.message, error.code);
@@ -497,7 +511,6 @@ document.addEventListener('DOMContentLoaded', function () {
             const data = await response.json();
             if (!response.ok) throw Object.assign(new Error(data.detail || data.error || 'Could not delete repository.'), {code: data.code});
             dialog.close();
-            actionMessage.textContent = '';
             document.getElementById('repository-deleted-message').textContent = data.message || 'Repository and its imported files deleted successfully.';
             deletedDialog.showModal();
             selectedRepository = null;
