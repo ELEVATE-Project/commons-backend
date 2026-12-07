@@ -9,7 +9,7 @@ from chatbot.form.media.media_form import MediaAdminForm
 from chatbot.models import Tag, Profile, TagChoices, TagSourceChoices
 from chatbot.models.media_models import Media, KeyValue, MediaImage
 from chatbot.models.theme_models import MediaSecondaryTheme
-from chatbot.models.enums import FileDisplayMode, ProfileType, MediaStatus, MEDIA_STATUS_NOT_TRACKED_LABEL
+from chatbot.models.enums import FileDisplayMode, ProfileType
 from simple_history.admin import SimpleHistoryAdmin
 from chatbot.utils.knowledge_service.cache_manager import GetCachedItemView
 from chatbot.views.Media.extract_views import BatchMediaExtractView, BatchMediaRetryExtractView
@@ -64,13 +64,25 @@ class MediaOrganizationFilter(admin.SimpleListFilter):
         return queryset
 
 
+MEDIA_STATUS_NOT_TRACKED_LABEL = 'Not tracked'
+
+
+def media_status_label(status):
+    """A stored indexing status as a label: COMPLETED -> Completed; no status -> Not tracked."""
+    return status.replace('_', ' ').capitalize() if status else MEDIA_STATUS_NOT_TRACKED_LABEL
+
+
 class MediaIndexingStatusFilter(admin.SimpleListFilter):
     title = 'Indexing status'
     parameter_name = 'status'
     NOT_TRACKED = 'none'
 
     def lookups(self, request, model_admin):
-        return [*MediaStatus.choices, (self.NOT_TRACKED, MEDIA_STATUS_NOT_TRACKED_LABEL)]
+        # The statuses stored, whatever the Vector service sent
+        statuses = (model_admin.get_queryset(request).exclude(status__isnull=True)
+                    .order_by('status').values_list('status', flat=True).distinct())
+        return [*((status, media_status_label(status)) for status in statuses),
+                (self.NOT_TRACKED, MEDIA_STATUS_NOT_TRACKED_LABEL)]
 
     def queryset(self, request, queryset):
         if self.value() == self.NOT_TRACKED:
@@ -174,10 +186,7 @@ class MediaAdmin(SimpleHistoryAdmin, admin.ModelAdmin):
 
     @admin.display(description='Indexing status', ordering='status')
     def indexing_status(self, obj):
-        label = MediaStatus.label_for(obj.status)
-        if obj.status == MediaStatus.FAILED and obj.failed_stage:
-            return f"{label} (stage: {MediaStatus.label_for(obj.failed_stage)})"
-        return label
+        return media_status_label(obj.status)
 
     def get_queryset(self, request):
         """Optimize queries by prefetching related objects"""

@@ -15,10 +15,12 @@ INTERNAL_ACCESS_TOKEN = os.getenv('INTERNAL_ACCESS_TOKEN', '')
 # Tracks each Media file's indexing status, and asks the Vector service to index in the background and
 # report the status to the Commons callback. On by default; when off, no indexing status is written.
 VECTOR_CALLBACK_ENABLED = os.getenv('VECTOR_CALLBACK_ENABLED', 'True').strip().lower() == 'true'
-# Sent with each file: where the Vector service reports its indexing status, and the token it sends back
-# in the X-Callback-Token header. Without both, files are indexed while Commons waits for the reply.
+# Sent with each file: where the Vector service reports its indexing status. Its callback carries
+# INTERNAL_ACCESS_TOKEN in the internal-access-token header.
 VECTOR_CALLBACK_URL = os.getenv('VECTOR_CALLBACK_URL', '').strip()
-VECTOR_CALLBACK_TOKEN = os.getenv('VECTOR_CALLBACK_TOKEN', '').strip()
+# Statuses are tracked only when the Vector service can report them. Otherwise files are indexed while
+# Commons waits for the reply, and no status is written.
+VECTOR_STATUS_TRACKED = VECTOR_CALLBACK_ENABLED and bool(VECTOR_CALLBACK_URL) and bool(INTERNAL_ACCESS_TOKEN)
 
 
 def upsert_single_file(filename, file, metadata, media):
@@ -35,10 +37,8 @@ def upsert_single_file(filename, file, metadata, media):
         'source_id': str(media.id),
         'priority': media.priority
     }
-    if VECTOR_CALLBACK_ENABLED and VECTOR_CALLBACK_URL and VECTOR_CALLBACK_TOKEN:
-        payload['async_mode'] = 'true'
+    if VECTOR_STATUS_TRACKED:
         payload['callback_url'] = VECTOR_CALLBACK_URL
-        payload['callback_token'] = VECTOR_CALLBACK_TOKEN
         # Sent back with each callback, so a report from an older save of the file is ignored
         payload['run_ref'] = media.updated_at.isoformat()
     
@@ -78,7 +78,7 @@ def upsert_single_file(filename, file, metadata, media):
         'accept': 'application/json',
         'internal_access_token': INTERNAL_ACCESS_TOKEN,
     }
-    print("payload: ", {key: value for key, value in payload.items() if key != 'callback_token'})
+    print("payload: ", payload)
 
     try:
         response = requests.request(
