@@ -522,25 +522,6 @@ class SourceProviderChoices(models.TextChoices):
     LOCAL = 'LOCAL', _('Local')
 
 
-class MediaStatus(models.TextChoices):
-    """
-    Media indexing status: where a file is in vector indexing after its Postgres save.
-    Commons writes QUEUED and PROCESSING, and COMPLETED or FAILED when the Vector service answers
-    straight away; when it indexes in the background, its callbacks write the rest.
-    """
-    QUEUED = 'QUEUED', _('Queued')
-    PROCESSING = 'PROCESSING', _('Processing')
-    EMBEDDING = 'EMBEDDING', _('Embedding')
-    COMPLETED = 'COMPLETED', _('Completed')
-    FAILED = 'FAILED', _('Failed')
-
-    @classmethod
-    def label_for(cls, value):
-        """The label of a status; an empty status belongs to a file saved while statuses were off."""
-        return dict(cls.choices).get(value, value) if value else MEDIA_STATUS_NOT_TRACKED_LABEL
-
-
-MEDIA_STATUS_NOT_TRACKED_LABEL = _('Not tracked')
 
 
 class UserTypeChoices(models.TextChoices):

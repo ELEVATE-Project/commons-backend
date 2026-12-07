@@ -25,8 +25,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from googleapiclient.errors import HttpError
 
-from chatbot.models import Company, CompanyBot, FileDisplayMode, FileTypeChoices, KeyValue, Media, MediaStatus, \
-    Profile
+from chatbot.models import Company, CompanyBot, FileDisplayMode, FileTypeChoices, KeyValue, Media, Profile
 from chatbot.models.repository_models import Repository
 from chatbot.views.Media.admin_context import add_media_admin_context
 from chatbot.views.Media.extract_views import BatchMediaExtractView
@@ -451,7 +450,7 @@ def roll_up_repository_indexing_failures(repository_id):
             return repository.status
 
         files = Media.objects.filter(repository_id=repository_id)
-        failed_count = files.filter(status=MediaStatus.FAILED).count()
+        failed_count = files.filter(status=CONSTANTS.MEDIA_STATUS_FAILED).count()
         if not failed_count:
             return repository.status
         if failed_count == files.count():

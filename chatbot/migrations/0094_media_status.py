@@ -1,33 +1,17 @@
 from django.db import migrations, models
 
 
-MEDIA_STATUS_CHOICES = [
-    ('QUEUED', 'Queued'),
-    ('PROCESSING', 'Processing'),
-    ('EMBEDDING', 'Embedding'),
-    ('COMPLETED', 'Completed'),
-    ('FAILED', 'Failed'),
-]
-
-
 class Migration(migrations.Migration):
     dependencies = [
         ('chatbot', '0093_company_alias'),
     ]
 
-    # Only Media changes: the three fields are excluded from HistoricalMedia.
+    # Only Media changes: both fields are excluded from HistoricalMedia.
     operations = [
         migrations.AddField(
             model_name='media',
             name='status',
-            field=models.CharField(
-                blank=True, choices=MEDIA_STATUS_CHOICES, db_index=True, max_length=20, null=True
-            ),
-        ),
-        migrations.AddField(
-            model_name='media',
-            name='failed_stage',
-            field=models.CharField(blank=True, choices=MEDIA_STATUS_CHOICES, max_length=20, null=True),
+            field=models.CharField(blank=True, db_index=True, max_length=20, null=True),
         ),
         migrations.AddField(
             model_name='media',
