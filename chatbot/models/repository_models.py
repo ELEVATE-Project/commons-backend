@@ -36,6 +36,7 @@ class Repository(models.Model):
 class RepositoryDeleteLog(models.Model):
     # Preserve audit identifiers even after the repository or user is deleted.
     repository_id = models.UUIDField(db_index=True)
+    root_link = models.TextField()
     user_id = models.BigIntegerField()
     deleted_at = models.DateTimeField(auto_now_add=True)
     deleted_media_count = models.PositiveIntegerField()
