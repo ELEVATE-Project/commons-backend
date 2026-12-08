@@ -317,7 +317,6 @@ class RepositoryDetailView(RepositoryListView):
             root_link = repository.root_link
             deleted_count = delete_repository(repository, files)
             RepositoryDeleteLog.objects.create(
-                repository_id=repository_id,
                 root_link=root_link,
                 user_id=request.user.pk,
                 deleted_media_count=deleted_count,

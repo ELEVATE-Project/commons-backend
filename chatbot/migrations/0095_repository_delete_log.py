@@ -9,7 +9,6 @@ class Migration(migrations.Migration):
             name='RepositoryDeleteLog',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('repository_id', models.UUIDField(db_index=True)),
                 ('root_link', models.TextField()),
                 ('user_id', models.BigIntegerField()),
                 ('deleted_at', models.DateTimeField(auto_now_add=True)),
