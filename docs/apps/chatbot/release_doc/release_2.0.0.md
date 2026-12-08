@@ -6,8 +6,6 @@ This release tracks each Media file's indexing status. Commons sets Queued when 
 
 Add them to the `commons-backend` secret in Vault for each environment; the deployment builds `.env` from it.
 
-VECTOR_CALLBACK_ENABLED=True // optional, default True: tracks each file's indexing status when `VECTOR_CALLBACK_URL` and `INTERNAL_ACCESS_TOKEN` are also set. False writes no status.
-
 VECTOR_CALLBACK_URL=https://<commons-host>/api/media/vector-callback/ // this Commons' callback endpoint, as the Vector service reaches it. Keep the trailing slash.
 
 INTERNAL_ACCESS_TOKEN=<the Vector service's INTERNAL_API_TOKEN> // must be the same value as `INTERNAL_API_TOKEN` in the Vector service's .env. If it is already set, keep it.

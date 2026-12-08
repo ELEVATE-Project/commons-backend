@@ -12,15 +12,12 @@ SEARCH_TOP_K = 3
 
 base_url = os.getenv('VECTOR_DB_BASE_URL')
 INTERNAL_ACCESS_TOKEN = os.getenv('INTERNAL_ACCESS_TOKEN', '')
-# Tracks each Media file's indexing status, and asks the Vector service to index in the background and
-# report the status to the Commons callback. On by default; when off, no indexing status is written.
-VECTOR_CALLBACK_ENABLED = os.getenv('VECTOR_CALLBACK_ENABLED', 'True').strip().lower() == 'true'
 # Sent with each file: where the Vector service reports its indexing status. Its callback carries
 # INTERNAL_ACCESS_TOKEN in the internal-access-token header.
 VECTOR_CALLBACK_URL = os.getenv('VECTOR_CALLBACK_URL', '').strip()
 # Statuses are tracked only when the Vector service can report them. Otherwise files are indexed while
 # Commons waits for the reply, and no status is written.
-VECTOR_STATUS_TRACKED = VECTOR_CALLBACK_ENABLED and bool(VECTOR_CALLBACK_URL) and bool(INTERNAL_ACCESS_TOKEN)
+VECTOR_STATUS_TRACKED = bool(VECTOR_CALLBACK_URL) and bool(INTERNAL_ACCESS_TOKEN)
 
 
 def upsert_single_file(filename, file, metadata, media):
