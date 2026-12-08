@@ -9,7 +9,8 @@ by GOOGLE_DRIVE_REPOSITORY_REQUEST_DELAY_SECONDS, default 1 second. Each HTTP
 request timeout is configured by GOOGLE_DRIVE_REPOSITORY_REQUEST_TIMEOUT_SECONDS,
 default 30 seconds. Failed requests are not retried.
 Only public content is visible. No files are downloaded. Each repository is fetched
-and applied independently, matching media only in its own organization. A failed
+and applied independently, matching only media with source_provider='GOOGLE_DRIVE'
+in its own organization. A failed
 fetch skips only that repository. Existing matching associations are corrected;
 unmatched rows are retained. Repositories are processed in primary-key order; if
 multiple repositories in one organization contain the same file, the last
@@ -147,7 +148,6 @@ def save_file_ids(snapshot, output_path):
 
 def run(client, dry_run=False, org_id=None):
     from django.db import transaction
-    from django.db.models import Q
     from chatbot.models.media_models import Media
     from chatbot.models.repository_models import Repository
 
@@ -191,8 +191,10 @@ def run(client, dry_run=False, org_id=None):
         LOGGER.info('Repository %s (org %s): %s file IDs fetched from Google Drive',
                     repository.pk, organization_id, len(file_ids))
         # organization_id is the owning organization, unlike sharing mappings.
-        candidates = Media.objects.filter(organization_id=organization_id).filter(
-            Q(source_provider='GOOGLE_DRIVE') | Q(source_provider__isnull=True) | Q(source_provider=''))
+        candidates = Media.objects.filter(
+            organization_id=organization_id,
+            source_provider='GOOGLE_DRIVE',
+        )
         with nullcontext() if dry_run else transaction.atomic():
             rows = candidates if dry_run else candidates.select_for_update()
             ids = []
