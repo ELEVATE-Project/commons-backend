@@ -1,4 +1,5 @@
 from celery import shared_task
+from django.db import transaction
 import os
 from chatbot.models import LLMProvider
 from chatbot.utils.database_util import update_single_file, delete_single_file, upsert_single_file, \
@@ -95,7 +96,14 @@ def record_indexing_reply(media, status_code, response_text):
 
 
 @shared_task
+@transaction.atomic
 def save_in_vector_db(media_id, company_slug=None):
+    from chatbot.models.media_models import Media
+
+    # Hold the row lock through publication so repository cleanup waits for us.
+    # A queued task that starts after deletion must not publish stale data.
+    if not Media.objects.select_for_update().filter(pk=media_id).first():
+        return 404
     print(f"Save in vector for media_id: {media_id}, company_slug: {company_slug}")
     media, file_name, file_content, metadata = prepare_vector_db_data(
         media_id=media_id,
@@ -131,7 +139,12 @@ def save_in_vector_db(media_id, company_slug=None):
 
 
 @shared_task
+@transaction.atomic
 def update_in_vector_db(media_id, company_slug=None):
+    from chatbot.models.media_models import Media
+
+    if not Media.objects.select_for_update().filter(pk=media_id).first():
+        return 404
     print('Update in vector for media_id: {}'.format(media_id))
     media, file_name, file_content, metadata = prepare_vector_db_data(
         media_id=media_id,
