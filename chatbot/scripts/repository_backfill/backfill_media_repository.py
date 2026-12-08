@@ -1,13 +1,10 @@
 """Associate media with public Google Drive repositories within each organization.
 
 Run from commons-backend:
-    python -m chatbot.scripts.repository_backfill.backfill_media_repository --dry-run
-    python -m chatbot.scripts.repository_backfill.backfill_media_repository [--org-id 123]
+    python -m chatbot.scripts.repository_backfill.backfill_media_repository [--dry-run]
 
-Uses gdown without API keys, OAuth, or saved cookies. Request spacing is configured
-by GOOGLE_DRIVE_REPOSITORY_REQUEST_DELAY_SECONDS, default 1 second. Each HTTP
-request timeout is configured by GOOGLE_DRIVE_REPOSITORY_REQUEST_TIMEOUT_SECONDS,
-default 30 seconds. Failed requests are not retried.
+Uses gdown without API keys, OAuth, or saved cookies. Requests use a fixed
+1-second delay and a 10-second timeout. Failed requests are not retried.
 Only public content is visible. No files are downloaded. Each repository is fetched
 and applied independently, matching only media with source_provider='GOOGLE_DRIVE'
 in its own organization. A failed
@@ -27,7 +24,6 @@ from contextlib import nullcontext
 import importlib
 import json
 import logging
-import math
 import os
 import re
 import time
@@ -40,6 +36,8 @@ import requests
 
 LOGGER = logging.getLogger(__name__)
 OUTPUT_DIR = Path(__file__).resolve().parent
+REQUEST_DELAY_SECONDS = 1
+REQUEST_TIMEOUT_SECONDS = 10
 
 
 def drive_id(url):
@@ -54,7 +52,7 @@ def drive_id(url):
 class ThrottledSession(requests.Session):
     """Apply request spacing and a timeout without retrying failed requests."""
 
-    def __init__(self, delay, timeout=30):
+    def __init__(self, delay=REQUEST_DELAY_SECONDS, timeout=REQUEST_TIMEOUT_SECONDS):
         super().__init__()
         self.delay = delay
         self.timeout = timeout
@@ -80,7 +78,7 @@ class ThrottledSession(requests.Session):
 
 
 class PublicDriveClient:
-    def __init__(self, delay, timeout=30):
+    def __init__(self, delay=REQUEST_DELAY_SECONDS, timeout=REQUEST_TIMEOUT_SECONDS):
         self.delay = delay
         self.timeout = timeout
         self.next_request = 0
@@ -219,23 +217,11 @@ def main():
     args = parser.parse_args()
     from dotenv import load_dotenv
     load_dotenv(Path(__file__).resolve().parents[3] / '.env')
-    try:
-        delay = float(os.getenv('GOOGLE_DRIVE_REPOSITORY_REQUEST_DELAY_SECONDS', '1'))
-        if not math.isfinite(delay) or delay <= 0:
-            raise ValueError
-    except ValueError:
-        parser.error('GOOGLE_DRIVE_REPOSITORY_REQUEST_DELAY_SECONDS must be a positive finite number')
-    try:
-        timeout = float(os.getenv('GOOGLE_DRIVE_REPOSITORY_REQUEST_TIMEOUT_SECONDS', '30'))
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError
-    except ValueError:
-        parser.error('GOOGLE_DRIVE_REPOSITORY_REQUEST_TIMEOUT_SECONDS must be a positive finite number')
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'shikshalokam_mohini.settings')
     import django
     django.setup()
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
-    return run(PublicDriveClient(delay, timeout), args.dry_run, args.org_id)
+    return run(PublicDriveClient(), args.dry_run, args.org_id)
 
 
 if __name__ == '__main__':

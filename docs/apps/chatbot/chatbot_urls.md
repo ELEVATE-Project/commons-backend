@@ -49,6 +49,12 @@ access all repositories. Session-authenticated deletion requires a CSRF token.
 Active imports return 409. Cleanup failures return 502 and retain database
 records for retry; some external files/vectors may already have been removed.
 
+Apply `chatbot.0095_repository_delete_log` before deploying the deletion audit
+logging. Successful API deletions write to `repository_delete_log` in the same
+transaction, recording `repository_id`, the authenticated user's `user_id`,
+`deleted_at`, and `deleted_media_count` (including nested documents). IDs are
+stored independently so the log survives deletion of the repository or user.
+
 Repository preview and deletion use persisted `Media.repository_id` links and
 include nested extracted documents. Google Drive access is not required, including
 for failed imports. Deletion retains the existing file confirmation dialog.

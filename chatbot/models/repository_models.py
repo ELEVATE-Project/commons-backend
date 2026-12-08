@@ -31,3 +31,14 @@ class Repository(models.Model):
                 name='repositories_org_id_root_link_uniq',
             ),
         ]
+
+
+class RepositoryDeleteLog(models.Model):
+    # Preserve audit identifiers even after the repository or user is deleted.
+    repository_id = models.UUIDField(db_index=True)
+    user_id = models.BigIntegerField()
+    deleted_at = models.DateTimeField(auto_now_add=True)
+    deleted_media_count = models.PositiveIntegerField()
+
+    class Meta:
+        db_table = 'repository_delete_log'

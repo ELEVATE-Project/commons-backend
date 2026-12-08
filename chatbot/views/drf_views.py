@@ -306,6 +306,7 @@ class RepositoryDetailView(RepositoryListView):
     def delete(self, request, *args, **kwargs):
         from django.db import transaction
         from django.shortcuts import get_object_or_404
+        from chatbot.models.repository_models import RepositoryDeleteLog
         from chatbot.utils.repository_deletion import repository_files, delete_repository
 
         with transaction.atomic():
@@ -314,6 +315,11 @@ class RepositoryDetailView(RepositoryListView):
             files = repository_files(repository)
             repository_id = str(repository.pk)
             deleted_count = delete_repository(repository, files)
+            RepositoryDeleteLog.objects.create(
+                repository_id=repository_id,
+                user_id=request.user.pk,
+                deleted_media_count=deleted_count,
+            )
         return Response({
             'message': 'Repository and its imported files deleted successfully.',
             'result': {'id': repository_id, 'deleted_files': deleted_count},
