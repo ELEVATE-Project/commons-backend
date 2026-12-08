@@ -57,21 +57,11 @@
 </div>
 
 
-<dialog id="repository-loading-dialog" aria-labelledby="repository-loading-message">
-    <div class="repository-deleted-body" role="status">
-        <div class="success-spinner" aria-hidden="true">
-            <span class="success-spinner__sweep"></span>
-        </div>
-        <p id="repository-loading-message">Loading repository files…</p>
-    </div>
-</dialog>
-
 <dialog id="delete-repository-dialog" aria-labelledby="delete-repository-title">
     <h2 id="delete-repository-title">Delete repository</h2>
     <div class="delete-repository-body">
     <p id="delete-repository-name"></p>
     <p>The following imported files and extracted documents will be removed from this app and its search index. Original Google Drive files will stay intact.</p>
-    <p id="delete-repository-legacy" hidden>For this older repository, files are matched against its current Drive contents. Files moved or removed from Drive since import cannot be identified automatically.</p>
     <ul id="delete-repository-files" style="max-height:300px;overflow:auto"></ul>
     <p id="delete-repository-error" role="alert"></p>
     <form id="delete-repository-form">
@@ -94,32 +84,13 @@
     <h2 id="repository-error-title">Unable to delete repository</h2>
     <div class="repository-deleted-body">
         <p id="repository-error-message"></p>
-        <a id="repository-connect-drive" href="{{ google_drive_auth_url }}?purpose=repository_delete" hidden>Connect Google Drive</a>
         <form method="dialog">
             <button id="repository-error-dismiss" type="submit" autofocus>OK</button>
         </form>
     </div>
 </dialog>
 
-{% include 'includes/drive_spinner_styles.html' %}
 <style>
-#repository-connect-drive:not([hidden]) {
-    display: block;
-    margin-bottom: 15px;
-    padding: 10px 25px;
-    border-radius: 4px;
-    background: #417690;
-    color: white;
-    font-size: 14px;
-    font-weight: bold;
-    text-decoration: none;
-}
-
-#repository-connect-drive:hover {
-    background: #2f586d;
-}
-
-#repository-loading-dialog,
 #repository-deleted-dialog,
 #repository-error-dialog,
 #delete-repository-dialog {
@@ -134,7 +105,6 @@
     box-shadow: 0 5px 15px rgba(0,0,0,0.3);
 }
 
-#repository-loading-dialog::backdrop,
 #repository-deleted-dialog::backdrop,
 #repository-error-dialog::backdrop,
 #delete-repository-dialog::backdrop {
@@ -155,7 +125,6 @@
     text-align: center;
 }
 
-#repository-loading-message,
 #repository-deleted-message,
 #repository-error-message {
     margin: 0 0 25px;
@@ -221,10 +190,6 @@
     font-size: 16px;
     font-weight: bold;
     overflow-wrap: anywhere;
-}
-
-#delete-repository-legacy {
-    color: #666;
 }
 
 #delete-repository-files {
@@ -442,18 +407,12 @@ document.addEventListener('DOMContentLoaded', function () {
     const errorDialog = document.getElementById('repository-error-dialog');
     const confirmDelete = document.getElementById('confirm-repository-delete');
     const cancelDelete = document.getElementById('cancel-repository-delete');
-    const loadingDialog = document.getElementById('repository-loading-dialog');
-    loadingDialog.addEventListener('cancel', event => event.preventDefault());
     let selectedRepository = null;
     let deleting = false;
-    function showDeletionError(message, code) {
-        if (loadingDialog.open) loadingDialog.close();
+    let previewing = false;
+    function showDeletionError(message) {
         if (dialog.open) dialog.close();
         document.getElementById('repository-error-message').textContent = message;
-        const needsConnection = code === 'google_drive_connection_required';
-        document.getElementById('repository-connect-drive').hidden = !needsConnection;
-        document.getElementById('repository-error-title').textContent = needsConnection ? 'Connect Google Drive' : 'Unable to delete repository';
-        document.getElementById('repository-error-dismiss').textContent = needsConnection ? 'Cancel' : 'OK';
         errorDialog.showModal();
     }
     cancelDelete.addEventListener('click', () => dialog.close());
@@ -461,19 +420,18 @@ document.addEventListener('DOMContentLoaded', function () {
         if (deleting) event.preventDefault();
     });
     async function previewDeletion(repo, button) {
-        if (loadingDialog.open) return;
+        if (previewing || deleting || dialog.open) return;
+        previewing = true;
         button.disabled = true;
         try {
-            loadingDialog.showModal();
             const response = await fetch(`/api/repositories/${encodeURIComponent(repo.id)}/`, {
                 headers: {'Accept': 'application/json'}
             });
             const data = await response.json();
-            if (!response.ok) throw Object.assign(new Error(data.detail || data.error || 'Could not load repository files.'), {code: data.code});
+            if (!response.ok) throw new Error(data.detail || data.error || 'Could not load repository files.');
             selectedRepository = repo;
             document.getElementById('delete-repository-name').textContent = repo.repository_name;
             document.getElementById('delete-repository-error').textContent = '';
-            document.getElementById('delete-repository-legacy').hidden = !data.result.legacy_lookup;
             const list = document.getElementById('delete-repository-files');
             list.replaceChildren();
             data.result.data.forEach(file => {
@@ -486,11 +444,11 @@ document.addEventListener('DOMContentLoaded', function () {
                 item.textContent = 'No imported files found.';
                 list.appendChild(item);
             }
-            loadingDialog.close();
             dialog.showModal();
         } catch (error) {
-            showDeletionError(error.message, error.code);
+            showDeletionError(error.message);
         } finally {
+            previewing = false;
             button.disabled = false;
         }
     }
@@ -509,14 +467,14 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             });
             const data = await response.json();
-            if (!response.ok) throw Object.assign(new Error(data.detail || data.error || 'Could not delete repository.'), {code: data.code});
+            if (!response.ok) throw new Error(data.detail || data.error || 'Could not delete repository.');
             dialog.close();
             document.getElementById('repository-deleted-message').textContent = data.message || 'Repository and its imported files deleted successfully.';
             deletedDialog.showModal();
             selectedRepository = null;
             await loadRepositories();
         } catch (error) {
-            showDeletionError(error.message, error.code);
+            showDeletionError(error.message);
         } finally {
             deleting = false;
             confirmDelete.disabled = cancelDelete.disabled = false;

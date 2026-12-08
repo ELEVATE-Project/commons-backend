@@ -15,7 +15,6 @@ class Repository(models.Model):
     last_successful_sync = models.DateTimeField(null=True, blank=True)
     last_failed_sync = models.DateTimeField(null=True, blank=True)
     last_error_message = models.TextField(null=True, blank=True)
-    files_tracked = models.BooleanField(default=False)
     total_resources = models.BigIntegerField(default=0)
     org_id = models.BigIntegerField()
     org_name = models.CharField(max_length=255)

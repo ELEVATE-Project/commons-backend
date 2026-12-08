@@ -293,14 +293,13 @@ class RepositoryDetailView(RepositoryListView):
     def get(self, request, *args, **kwargs):
         from chatbot.utils.repository_deletion import repository_files
         repository = self.get_object()
-        files = repository_files(repository, request)
+        files = repository_files(repository)
         return Response({
             'message': 'Repository files fetched successfully.',
             'result': {
                 'repository': self.get_serializer(repository).data,
                 'data': list(files.values('id', 'name', 'url', 'media_type', 'parent_id')),
                 'count': files.count(),
-                'legacy_lookup': not repository.files_tracked,
             },
         })
 
@@ -312,7 +311,7 @@ class RepositoryDetailView(RepositoryListView):
         with transaction.atomic():
             repository = get_object_or_404(self.get_queryset().select_for_update(), pk=kwargs['pk'])
             self.check_object_permissions(request, repository)
-            files = repository_files(repository, request)
+            files = repository_files(repository)
             repository_id = str(repository.pk)
             deleted_count = delete_repository(repository, files)
         return Response({

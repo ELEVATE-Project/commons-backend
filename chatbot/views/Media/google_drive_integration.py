@@ -139,10 +139,6 @@ class GoogleDriveIntegrationView(TemplateView):
         context['companies'] = get_companies_for_display(self.request.user)
         context['company_bots'] = CompanyBot.objects.all()
         context['is_superuser'] = getattr(self.request.user, 'is_superuser', False)
-        context['google_drive_auth_url'] = (
-            ENDPOINTS.GOOGLE_DRIVE_AUTH_URL if self.request.path.startswith('/admin/')
-            else ENDPOINTS.NON_ADMIN_GOOGLE_DRIVE_AUTH_URL
-        )
 
         # Match the normal media upload flow's extraction bot.
         default_bot = get_default_extraction_bot()
@@ -201,8 +197,6 @@ class GoogleDriveAuthView(View):
         # CRITICAL: Store the state and generated code verifier in the session
         request.session['oauth_state'] = state
         request.session['oauth_code_verifier'] = flow.code_verifier
-        # Use a fixed destination, never a caller-supplied redirect URL.
-        request.session['google_drive_return_to_repositories'] = request.GET.get('purpose') == 'repository_delete'
 
         return redirect(auth_url)
 
@@ -247,13 +241,6 @@ class GoogleDriveCallbackView(View):
         # Clean up the session variables since authentication is complete
         request.session.pop('oauth_state', None)
         request.session.pop('oauth_code_verifier', None)
-
-        if request.session.pop('google_drive_return_to_repositories', False):
-            destination = (
-                ENDPOINTS.LIST_REPOSITORIES_URL if request.path.startswith('/admin/')
-                else ENDPOINTS.NON_ADMIN_LIST_REPOSITORIES_URL
-            )
-            return redirect(destination + '?connected=1')
 
         if request.path.startswith('/admin/'):
             return redirect(ENDPOINTS.DRIVE_CONNECTED_URL)
@@ -433,7 +420,6 @@ def upsert_repository_from_drive_import(
 
     create_defaults = dict(update_fields)
     create_defaults['created_by'] = created_by
-    create_defaults['files_tracked'] = status == 'IN-PROGRESS'
 
     repository, created = Repository.objects.get_or_create(
         org_id=org_id,

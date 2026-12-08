@@ -38,8 +38,8 @@ This routing setup provides comprehensive access to chatbot functionalities both
 
 - `GET /api/repositories/` lists repositories visible to the authenticated user.
 - `GET /api/repositories/<uuid>/` returns `result.repository`, `result.data`
-  (imported files and nested extracted documents), `result.count`, and
-  `result.legacy_lookup` for the deletion confirmation.
+  (imported files and nested extracted documents), and `result.count` for the
+  deletion confirmation.
 - `DELETE /api/repositories/<uuid>/` removes those media records, their stored
   assets, vector entries, and the repository. Returns `result.id` and
   `result.deleted_files`. Original Google Drive files are preserved.
@@ -49,18 +49,19 @@ access all repositories. Session-authenticated deletion requires a CSRF token.
 Active imports return 409. Cleanup failures return 502 and retain database
 records for retry; some external files/vectors may already have been removed.
 
-Apply migration `chatbot.0094_repository_files` before deploying the updated
-backend and import workers. New imports persist repository membership. Older
-imports require a connected Google Drive session to match current folder file
-IDs within the same organization. Files moved or removed from Drive since their
-original import cannot be recovered by this lookup; the preview displays this
-limitation. A failed or inaccessible folder listing prevents deletion.
+Repository preview and deletion use persisted `Media.repository_id` links and
+include nested extracted documents. Google Drive access is not required, including
+for failed imports. Deletion retains the existing file confirmation dialog.
 
-Failed legacy repositories (`files_tracked=False`) also require a connected Google
-Drive session and undergo the full legacy folder lookup for preview and deletion.
-Without a connection, both endpoints return 409 with code
-`google_drive_connection_required`; the UI prompts the user to connect Drive.
-After a successful lookup, the confirmation lists the resolved files and shows
-the same legacy lookup limitation described above. Repositories with
-`files_tracked=True`, including failed imports, use linked media and their
-descendants without requiring Google Drive access.
+Before rollout, run `chatbot.scripts.repository_backfill.backfill_media_repository`
+without `--dry-run` and review failed repositories and unmatched media. Each repository is processed
+independently and matches media in its own organization. If repositories in the
+same organization contain the same file, the last successfully processed repository
+in primary-key order receives the link. JSON snapshots and dry runs do not persist repository membership. Unlinked
+media cannot be identified by deletion and will remain in the database.
+New imports already persist repository membership.
+
+Migration `chatbot.0094_repository_files` adds the media-to-repository link only.
+Deploy this backend and restart import workers together. If the previous version
+of `0094` was already applied, editing it does not remove the existing
+`files_tracked` database column; that database needs separate schema cleanup.
