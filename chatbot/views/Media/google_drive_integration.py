@@ -447,7 +447,7 @@ def resolve_company_from_import(company_identifier):
         return None
 
 
-def get_all_files_in_folder(service, initial_folder_id):
+def get_all_files_in_folder(service, initial_folder_id, *, strict=False):
     """
     Recursively fetches all files inside a folder and its subfolders.
     """
@@ -482,7 +482,7 @@ def get_all_files_in_folder(service, initial_folder_id):
                     break
                     
             except HttpError as error:
-                if current_folder_id == initial_folder_id:
+                if strict or current_folder_id == initial_folder_id:
                     # Failure on the root folder means the listing itself failed;
                     # an empty result here must not be mistaken for an empty folder.
                     raise

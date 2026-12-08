@@ -100,6 +100,7 @@ class BatchMediaSaveView(View):
                 priority=parent_media.priority,
                 company_bot_id=company_bot_id,
                 parent=parent_media,
+                repository=parent_media.repository,
                 organization=parent_media.organization,
                 url=source_doc_url,
                 source_provider=parent_media.source_provider,
@@ -334,9 +335,17 @@ class BatchMediaSaveView(View):
                         print(f"Warning: Company with slug {item_data['organization_slug']} not found")
                 if not organization_instance and selected_company:
                     organization_instance = selected_company
+                repository = None
+                if item_data.get('repository_id'):
+                    from chatbot.models.repository_models import Repository
+                    repository = Repository.objects.get(
+                        pk=item_data['repository_id'],
+                        org_id=organization_instance.pk if organization_instance else None,
+                    )
                 file_title = self.get_file_title_from_item(item_data, filename)
                 media = Media(
                     name=file_title,
+                    repository=repository,
                     media_type=item_data.get('media_type', FileTypeChoices.TXT.value),
                     priority=item_data.get('priority', 'P1'),
                     description=item_data.get('summary') or item_data.get('description') or '',
@@ -872,6 +881,7 @@ class BatchMediaSaveView(View):
                 description=subdoc_data.get('summary') or subdoc_data.get('description') or '',
                 company_bot_id=company_bot_id,
                 parent=actual_parent,
+                repository=parent_media.repository,
                 organization=organization_instance,
                 url=file_url or source_doc_url,
                 source_provider=source_doc.get('source_provider') or parent_media.source_provider,
