@@ -233,10 +233,6 @@ class Media(models.Model):
     # holds the reason (and stage) of a failure; it is for developers and is never shown to users.
     status = models.CharField(max_length=20, null=True, blank=True, db_index=True)
     failed_reason = models.TextField(null=True, blank=True)
-    # Repository import that saved this file, so its indexing failures can mark the repository PARTIAL
-    repository = models.ForeignKey(
-        'Repository', on_delete=models.SET_NULL, null=True, blank=True, related_name='media_files'
-    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     history = HistoricalRecords(
