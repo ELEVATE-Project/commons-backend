@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ('chatbot', '0093_company_alias'),
+        ('chatbot', '0095_repository_delete_log'),
     ]
 
     # Only Media changes: both fields are excluded from HistoricalMedia.

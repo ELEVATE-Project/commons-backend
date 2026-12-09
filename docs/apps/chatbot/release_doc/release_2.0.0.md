@@ -26,9 +26,9 @@ Deploy the Vector service first. An older Vector service ignores `callback_url` 
 ## 3. Run the migrations
 .venv/bin/python manage.py migrate
 
-- `0094_media_status`: adds the indexing status columns to Media.
-- `0095_backfill_media_status`: marks every existing file Completed.
-- `0096_media_repository`: links each file to the repository import that saved it.
+- `0094_repository_files`, `0095_repository_delete_log`: see Repository Deletion below.
+- `0096_media_status`: adds the indexing status columns to Media.
+- `0097_backfill_media_status`: marks every existing file Completed.
 
 ## 4. Restart uvicorn and the Celery worker.
 Both read these keys only when they start.
@@ -87,9 +87,11 @@ The backfill requires `gdown==6.0.0`. This version is pinned because the script 
 ## 3. Apply database migrations
 
 ```bash
-.venv/bin/python manage.py migrate chatbot 0095
+.venv/bin/python manage.py migrate chatbot 0097
 .venv/bin/python manage.py showmigrations chatbot
 ```
+
+Already done if you ran the migrations above. Do not migrate to 0095: that undoes `0096_media_status` and drops the indexing status columns.
 
 - `0094_repository_files` adds the nullable media-to-repository relationship.
 - `0095_repository_delete_log` creates the deletion audit table.
