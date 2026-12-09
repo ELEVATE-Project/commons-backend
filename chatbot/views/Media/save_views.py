@@ -461,6 +461,15 @@ class BatchMediaSaveView(View):
             vector_result = {'successful': True, 'result': 'No vector task'}
             if vector_task_id:
                 vector_result = self.wait_for_vector_db_save_safe(vector_task_id)
+                # The task returns the Vector service's status code instead of failing, so check the code too
+                status_code = vector_result.get('result')
+                if vector_result['successful'] and isinstance(status_code, int) and not 200 <= status_code < 300:
+                    vector_result = {
+                        **vector_result,
+                        'successful': False,
+                        'result': f'Vector DB returned status {status_code}',
+                        'error_type': 'VECTOR_DB_FAILED',
+                    }
 
                 if not vector_result['successful']:
                     print(f"Vector DB save failed for media {media.id}: {vector_result['result']}")

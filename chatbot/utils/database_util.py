@@ -12,6 +12,12 @@ SEARCH_TOP_K = 3
 
 base_url = os.getenv('VECTOR_DB_BASE_URL')
 INTERNAL_ACCESS_TOKEN = os.getenv('INTERNAL_ACCESS_TOKEN', '')
+# Sent with each file: where the Vector service reports its indexing status. Its callback carries
+# INTERNAL_ACCESS_TOKEN in the internal-access-token header.
+VECTOR_CALLBACK_URL = os.getenv('VECTOR_CALLBACK_URL', '').strip()
+# Statuses are tracked only when the Vector service can report them. Otherwise files are indexed while
+# Commons waits for the reply, and no status is written.
+VECTOR_STATUS_TRACKED = bool(VECTOR_CALLBACK_URL) and bool(INTERNAL_ACCESS_TOKEN)
 
 
 def upsert_single_file(filename, file, metadata, media):
@@ -28,6 +34,10 @@ def upsert_single_file(filename, file, metadata, media):
         'source_id': str(media.id),
         'priority': media.priority
     }
+    if VECTOR_STATUS_TRACKED:
+        payload['callback_url'] = VECTOR_CALLBACK_URL
+        # Sent back with each callback, so a report from an older save of the file is ignored
+        payload['run_ref'] = media.updated_at.isoformat()
     
     # Add company_id if available
     if hasattr(media, 'organization') and media.organization:

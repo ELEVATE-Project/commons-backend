@@ -3,11 +3,14 @@ import base64
 from django.db import models
 from chatbot.models import Profile, CompanyBot, MediaTemplateChoices, PDFStrategyChoices, Tag, \
     FileTypeChoices, Company, MediaTypeChoices, FileDisplayMode, SourceProviderChoices
+from chatbot.constants.constants import MEDIA_FAILED_REASON_FORMAT, MEDIA_FAILED_REASON_MAX_LENGTH, \
+    MEDIA_STATUS_QUEUED, MEDIA_STATUS_FAILED
 from shikshalokam.models.enums import PriorityChoices
 from django.contrib.postgres.indexes import GinIndex
 from django.contrib.postgres.search import SearchVector, TrigramSimilarity
 from simple_history.models import HistoricalRecords
 from chatbot.celery_tasks.knowledge_service.media_tasks import save_in_vector_db
+from chatbot.utils.database_util import VECTOR_STATUS_TRACKED
 import time
 from django.utils.text import slugify
 from django.db.models.signals import pre_delete
@@ -82,6 +85,11 @@ class Media(models.Model):
             except Media.DoesNotExist:
                 pass
 
+        if VECTOR_STATUS_TRACKED:
+            # Every save indexes the file again, so its indexing status starts again at QUEUED
+            self.status = MEDIA_STATUS_QUEUED
+            self.failed_reason = None
+
         super().save(*args, **kwargs)
 
         if is_new or file_changed:
@@ -107,11 +115,31 @@ class Media(models.Model):
             except Exception as e:
                 print(f"Error deleting from vector DB for media_id {self.id}: {str(e)}")
                 status_code = 500
+                if VECTOR_STATUS_TRACKED:
+                    # The file is not indexed again, so it must not stay QUEUED
+                    Media.update_status(self.id, MEDIA_STATUS_FAILED, self.updated_at,
+                                        reason=f"Indexing was not started: {e}")
             # task = update_in_vector_db.apply_async(args=(self.id, company_slug), countdown=1)
             return
 
     def delete(self, *args, **kwargs):
         super().delete(*args, **kwargs)
+
+    @classmethod
+    def update_status(cls, media_id, status, run_ref, reason=None, failed_stage=None):
+        """
+        Save the indexing status of one save of the file as given, from Commons or a Vector service callback.
+        run_ref is the updated_at the file was sent with, so a report from an older save matches no row.
+        The reason (with failed_stage, when given) goes into failed_reason; without one it is cleared.
+        Written with update(), because save() would index the file again. Returns False when nothing
+        was written.
+        """
+        if failed_stage:
+            reason = MEDIA_FAILED_REASON_FORMAT.format(stage=failed_stage, reason=reason or '')
+        failed_reason = reason[:MEDIA_FAILED_REASON_MAX_LENGTH] if reason else None
+        return cls.objects.filter(id=media_id, updated_at=run_ref).update(
+            status=status, failed_reason=failed_reason
+        ) > 0
 
     @classmethod
     def find_trigram_similar(
@@ -201,9 +229,19 @@ class Media(models.Model):
         upload_to=get_thumbnail_upload_path, max_length=1000, null=True, blank=True,
         help_text="Auto-generated preview thumbnail"
     )
+    # Media indexing status: QUEUED from Commons, then what the Vector service reports. failed_reason
+    # holds the reason (and stage) of a failure; it is for developers and is never shown to users.
+    status = models.CharField(max_length=20, null=True, blank=True, db_index=True)
+    failed_reason = models.TextField(null=True, blank=True)
+    # Repository import that saved this file, so its indexing failures can mark the repository PARTIAL
+    repository = models.ForeignKey(
+        'Repository', on_delete=models.SET_NULL, null=True, blank=True, related_name='media_files'
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    history = HistoricalRecords(excluded_fields=['source_provider', 'repository'])
+    history = HistoricalRecords(
+        excluded_fields=['source_provider', 'status', 'failed_reason', 'repository']
+    )
 
     def __str__(self):
         return self.name

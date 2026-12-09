@@ -64,6 +64,34 @@ class MediaOrganizationFilter(admin.SimpleListFilter):
         return queryset
 
 
+MEDIA_STATUS_NOT_TRACKED_LABEL = 'Not tracked'
+
+
+def media_status_label(status):
+    """A stored indexing status as a label: COMPLETED -> Completed; no status -> Not tracked."""
+    return status.replace('_', ' ').capitalize() if status else MEDIA_STATUS_NOT_TRACKED_LABEL
+
+
+class MediaIndexingStatusFilter(admin.SimpleListFilter):
+    title = 'Indexing status'
+    parameter_name = 'status'
+    NOT_TRACKED = 'none'
+
+    def lookups(self, request, model_admin):
+        # The statuses stored, whatever the Vector service sent
+        statuses = (model_admin.get_queryset(request).exclude(status__isnull=True)
+                    .order_by('status').values_list('status', flat=True).distinct())
+        return [*((status, media_status_label(status)) for status in statuses),
+                (self.NOT_TRACKED, MEDIA_STATUS_NOT_TRACKED_LABEL)]
+
+    def queryset(self, request, queryset):
+        if self.value() == self.NOT_TRACKED:
+            return queryset.filter(status__isnull=True)
+        if self.value():
+            return queryset.filter(status=self.value())
+        return queryset
+
+
 class KeyValueInline(admin.TabularInline):
     model = KeyValue
     extra = 1
@@ -100,12 +128,13 @@ class MediaAdmin(SimpleHistoryAdmin, admin.ModelAdmin):
     form = MediaAdminForm
     list_display = (
         'file_name', 'get_title', 'primary_theme', 'get_organization',
-        'media_type', 'source_provider', 'display_mode', 'parent__name', 'view_count', 'download_count',
-        'updated_at', 'created_at'
+        'media_type', 'source_provider', 'display_mode', 'indexing_status', 'parent__name', 'view_count',
+        'download_count', 'updated_at', 'created_at'
     )
     list_filter = (
         CustomAdvanceDateFilter,
         'display_mode',
+        MediaIndexingStatusFilter,
         'source_provider',
         MediaOrganizationFilter,
         'name',
@@ -154,6 +183,10 @@ class MediaAdmin(SimpleHistoryAdmin, admin.ModelAdmin):
 
     get_organization.short_description = 'Organization'
     get_organization.admin_order_field = 'organization__name'
+
+    @admin.display(description='Indexing status', ordering='status')
+    def indexing_status(self, obj):
+        return media_status_label(obj.status)
 
     def get_queryset(self, request):
         """Optimize queries by prefetching related objects"""

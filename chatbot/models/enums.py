@@ -522,6 +522,8 @@ class SourceProviderChoices(models.TextChoices):
     LOCAL = 'LOCAL', _('Local')
 
 
+
+
 class UserTypeChoices(models.TextChoices):
     GUEST = 'guest', _('Guest')
     AUTH = 'auth', _('Authenticated')

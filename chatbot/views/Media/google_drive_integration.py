@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import requests
 
 from django.core.files.base import ContentFile
+from django.db import transaction
 from django.db.models import Q
 from django.http import JsonResponse, FileResponse
 from django.shortcuts import redirect
@@ -431,6 +432,42 @@ def upsert_repository_from_drive_import(
             setattr(repository, key, value)
         repository.save()
     return repository
+
+
+def roll_up_repository_indexing_failures(repository_id):
+    """
+    Mark a finished repository import PARTIAL once any of its files failed indexing in the Vector service,
+    or FAILED when all of them did. With callbacks on, those failures arrive after the import has ended.
+    Called by the import when it ends and by the callback for each failed file. Returns the status.
+    """
+    with transaction.atomic():
+        # Locked, so two failures reported at the same time are both counted
+        repository = Repository.objects.select_for_update().filter(id=repository_id).first()
+        if not repository:
+            return None
+        # A running import (IN-PROGRESS) calls this when it ends, and FAILED can't get any worse
+        if repository.status not in (CONSTANTS.COMPLETED, CONSTANTS.PARTIAL):
+            return repository.status
+
+        files = Media.objects.filter(repository_id=repository_id)
+        failed_count = files.filter(status=CONSTANTS.MEDIA_STATUS_FAILED).count()
+        if not failed_count:
+            return repository.status
+        if failed_count == files.count():
+            status, message = CONSTANTS.FAILED, MESSAGES.DRIVE_IMPORT_ALL_FAILED_MESSAGE
+        elif repository.status == CONSTANTS.COMPLETED:
+            status, message = CONSTANTS.PARTIAL, MESSAGES.DRIVE_IMPORT_INDEXING_FAILED_MESSAGE
+        else:
+            # Already PARTIAL: it keeps the import's message. Files that failed before they were saved
+            # have no row, so the failures can't be counted again here.
+            return repository.status
+
+        if (repository.status, repository.last_error_message) != (status, message):
+            repository.status = status
+            repository.last_error_message = message
+            repository.last_failed_sync = timezone.now()
+            repository.save(update_fields=['status', 'last_error_message', 'last_failed_sync', 'updated_at'])
+        return status
 
 
 def resolve_company_from_import(company_identifier):

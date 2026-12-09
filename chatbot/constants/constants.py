@@ -3,6 +3,8 @@ ONE_DRIVE = 'ONE_DRIVE'
 LOCAL = 'LOCAL'
 COMPLETED = 'COMPLETED'
 FAILED = 'FAILED'
+# Repository import status when some files of the import failed and the rest succeeded.
+PARTIAL = 'PARTIAL'
 REPOSITORY_LISTING_MAX_PAGE_SIZE = 100
 GOOGLE_DRIVE_DOWNLOAD_URL_PREFIX = 'https://drive.google.com/uc?export=download&id='
 FILE_NOT_FOUND = 'NOT_FOUND'
@@ -54,6 +56,17 @@ THEME_MAPPING_TIMEOUT_MS = 120000
 THEME_MAPPING_POLL_MS = 2000
 VECTOR_DB_VERIFY_TIMEOUT_SECONDS = 30
 VECTOR_DB_UPLOAD_TIMEOUT_SECONDS = 300
+# Media.status values Commons writes itself; every other status is saved as the Vector service sends it.
+# QUEUED: the file was saved. FAILED: the file could not be handed to the Vector service. The Vector
+# service sends FAILED too, and a repository import with a FAILED file is marked PARTIAL.
+MEDIA_STATUS_QUEUED = 'QUEUED'
+MEDIA_STATUS_FAILED = 'FAILED'
+# Longest Media.status (the column's max_length); a longer one from a callback is refused
+MEDIA_STATUS_MAX_LENGTH = 20
+# Longest Media.failed_reason kept
+MEDIA_FAILED_REASON_MAX_LENGTH = 2000
+# Media.failed_reason when the stage the file failed at is known
+MEDIA_FAILED_REASON_FORMAT = 'Failed at {stage}: {reason}'
 MAX_BIGINT = (2 ** 63) - 1
 PORTAL_STATIC_PATH = '/chatbot/static/portal/'
 PORTAL_STATIC_PATH_PREFIXES = (PORTAL_STATIC_PATH.lstrip('/'), 'static/portal/')
