@@ -862,8 +862,13 @@ class MediaSearchV2View(APIView):
         'media_type', 'organization', 'title', 'score'
     ]
     
+    @staticmethod
+    def _sanitize_search_query(query):
+        """Remove special characters while preserving words and whitespace."""
+        return re.sub(r'[^\w\s]|_', '', query).strip()
+
     def get(self, request, format=None):
-        query = request.query_params.get('q', '').strip()
+        query = self._sanitize_search_query(request.query_params.get('q', ''))
         vector_search_requested = bool(query)
         
         try:
@@ -1437,7 +1442,10 @@ class MediaSearchV2View(APIView):
         from chatbot.services.search import llm_extractor
 
         request = getattr(self, 'request', None)
-        full_query = request.query_params.get('q', '').strip() if request else ''
+        full_query = (
+            self._sanitize_search_query(request.query_params.get('q', ''))
+            if request else ''
+        )
 
         llm = llm_extractor.extract_search_filters(
             raw_query=full_query or raw_query,
