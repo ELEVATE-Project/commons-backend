@@ -7,7 +7,7 @@ import json_repair
 from chatbot.llm_models.llm_script import handle_bedrock_model
 import os
 from chatbot.utils.knowledge_service.base.extraction_utils import find_explicit_tag_sections
-from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details
+from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details, accumulate_usage_callback
 
 logger = logging.getLogger('django')
 
@@ -192,7 +192,7 @@ class AIContentProcessor:
                     tools=tool_context_data,
                     aws_key=os.getenv('SG_REPO_AWS_ACCESS_KEY_ID'),
                     aws_secret_key=os.getenv('SG_REPO_AWS_SECRET_ACCESS_KEY'),
-                    usage_callback=usage_info.update,
+                    usage_callback=accumulate_usage_callback(usage_info),
                 )
                 if generation:
                     usage_details, cost_details = usage_and_cost_details(usage_info)

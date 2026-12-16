@@ -2,6 +2,7 @@
 
 import io
 import logging
+import contextvars
 import concurrent.futures
 from threading import Lock
 from typing import Dict, List, Any, Set, Tuple, Generator
@@ -211,9 +212,13 @@ class DocumentExtractor:
         urls_to_process = subdoc_urls[:self.max_subdocs]
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-            # Submit all subdocument processing tasks
+            # Submit all subdocument processing tasks. Each gets its own copy_context() so
+            # the Langfuse trace-filtering decision (held in a ContextVar) carries into the
+            # worker thread - ThreadPoolExecutor doesn't propagate context by default, and a
+            # single shared Context can't be run concurrently from multiple threads.
             future_to_url = {
                 executor.submit(
+                    contextvars.copy_context().run,
                     self.process_single_subdocument,
                     url, main_doc_url, company_bot, other_data
                 ): url

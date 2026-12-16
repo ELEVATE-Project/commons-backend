@@ -18,7 +18,7 @@ from chatbot.constants.constants import (
 )
 from chatbot.llm_models.llm_script import handle_bedrock_model
 from chatbot.models.enums import ThemeStatus
-from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details
+from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details, accumulate_usage_callback
 
 logger = logging.getLogger('django')
 
@@ -406,9 +406,16 @@ class BedrockToolCaller:
     def request(self, context: Dict[str, Any], log_prefix: str, attempt: int,
                 tools: Optional[Dict[str, Any]] = None, generation_name: str = 'theme.request') -> Any:
         system_prompt = [{'text': self.company_bot.context}]
-        messages = [{'role': 'user', 'content': [
-            {'text': Template(self.company_bot.end_context or '').render(**context)}
-        ]}]
+        try:
+            messages = [{'role': 'user', 'content': [
+                {'text': Template(self.company_bot.end_context or '').render(**context)}
+            ]}]
+        except Exception as e:
+            logger.error(
+                f"{log_prefix} attempt={attempt} bot_id={getattr(self.company_bot, 'id', None)} "
+                f"template render failed: {e}"
+            )
+            return None
         usage_info = {}
         started_at = time.monotonic()
         with llm_generation(
@@ -432,7 +439,7 @@ class BedrockToolCaller:
                     tools=tools if tools is not None else self.tools,
                     aws_key=os.getenv('SG_REPO_AWS_ACCESS_KEY_ID'),
                     aws_secret_key=os.getenv('SG_REPO_AWS_SECRET_ACCESS_KEY'),
-                    usage_callback=usage_info.update,
+                    usage_callback=accumulate_usage_callback(usage_info),
                 )
             except Exception as e:
                 logger.error(

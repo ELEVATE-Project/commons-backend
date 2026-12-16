@@ -13,7 +13,7 @@ from botocore.exceptions import ClientError
 from chatbot.llm_models.llm_script import handle_bedrock_model
 
 from chatbot.utils.chat_utils import format_message_as_per_bedrock_format
-from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details
+from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details, accumulate_usage_callback
 
 logger = logging.getLogger('django')
 llm_retry_number = int(os.getenv('LLM_RETRY_NUMBER', 3))
@@ -211,7 +211,7 @@ def extract_themes_for_story(story):
                 max_token=theme_bot.max_token,
                 company_bot=theme_bot,
                 tools=tools,
-                usage_callback=usage_info.update,
+                usage_callback=accumulate_usage_callback(usage_info),
             )
             latency_ms = round((time.monotonic() - started_at) * 1000, 1)
 

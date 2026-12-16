@@ -3,7 +3,7 @@ import traceback
 
 from chatbot.llm_models.llm_script import handle_bedrock_model
 from chatbot.models.company_models import CompanyBot
-from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details
+from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details, accumulate_usage_callback
 
 BOT_ROUTE = '/classify-school-telangana-ptm'
 
@@ -64,7 +64,7 @@ def _call_llm(
                 model_name=company_bot.llm_model,
                 temperature=company_bot.bot_temperature,
                 max_token=company_bot.max_token,
-                usage_callback=usage_info.update,
+                usage_callback=accumulate_usage_callback(usage_info),
             )
             parsed = _parse_bedrock_result(result)
         except Exception as e:

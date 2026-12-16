@@ -1,8 +1,11 @@
 import os
+import logging
 import contextvars
 from contextlib import contextmanager
 
 from langfuse import get_client
+
+logger = logging.getLogger('django')
 
 _client = None
 
@@ -74,7 +77,12 @@ def stage_trace(stage_name, *, session_id=None, user_id=None, metadata=None, inp
             try:
                 yield span
             finally:
-                client.flush()
+                # A flush failure here must not look like the stage itself failed -
+                # it runs after the caller's work already completed successfully.
+                try:
+                    client.flush()
+                except Exception:
+                    logger.exception(f"Langfuse flush failed for stage '{stage_name}'")
     finally:
         _trace_decision.reset(token)
 
@@ -112,6 +120,21 @@ def update_trace_output(output=None, **kwargs):
     if not tracing_enabled():
         return
     get_langfuse_client().update_current_trace(output=output, **kwargs)
+
+
+def accumulate_usage_callback(usage_info):
+    """Build a usage_callback for handle_bedrock_model that adds each call's tokens/cost
+    onto `usage_info` instead of overwriting it. handle_bedrock_model retries internally
+    on a None result, invoking the callback once per attempt; a plain `usage_info.update`
+    would discard every attempt but the last, undercounting real spend across retries."""
+    def _callback(payload):
+        for key in ('input_tokens', 'output_tokens', 'total_tokens', 'input_cost', 'output_cost', 'total_cost'):
+            value = payload.get(key)
+            if value is not None:
+                usage_info[key] = usage_info.get(key, 0) + value
+        if payload.get('model_id') is not None:
+            usage_info['model_id'] = payload['model_id']
+    return _callback
 
 
 def usage_and_cost_details(usage_info):
