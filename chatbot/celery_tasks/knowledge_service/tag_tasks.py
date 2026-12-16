@@ -1,5 +1,7 @@
+import base64
 import logging
 import os
+import tempfile
 import time
 
 from celery import current_task, shared_task
@@ -29,11 +31,24 @@ def _describe_extraction(result):
 
 
 @shared_task
-def get_auto_extracted_data(file_path, company_bot_id=None, file_extension=None, other_data=None):
+def get_auto_extracted_data(
+        file_path, company_bot_id=None, file_extension=None, other_data=None, file_content_b64=None
+):
     from chatbot.models import CompanyBot
 
     log_prefix = _log_prefix(other_data)
     started_at = time.monotonic()
+
+    # The caller may run in a different container than this worker (e.g. the
+    # Django web process writing a tempfile and this task running in
+    # celery-worker), so file_path alone may not exist here. When the caller
+    # also sent the raw bytes, materialize our own tempfile from them.
+    if file_content_b64 and not os.path.exists(file_path):
+        suffix = f".{file_extension}" if file_extension else ""
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp.write(base64.b64decode(file_content_b64))
+            file_path = tmp.name
+
     file_size = os.path.getsize(file_path) if os.path.exists(file_path) else None
     logger.info(
         f"{log_prefix} extraction started extension={file_extension} size_bytes={file_size} "

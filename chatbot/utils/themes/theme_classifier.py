@@ -18,6 +18,7 @@ from chatbot.constants.constants import (
 )
 from chatbot.llm_models.llm_script import handle_bedrock_model
 from chatbot.models.enums import ThemeStatus
+from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details, accumulate_usage_callback
 
 logger = logging.getLogger('django')
 
@@ -403,27 +404,66 @@ class BedrockToolCaller:
         }
 
     def request(self, context: Dict[str, Any], log_prefix: str, attempt: int,
-                tools: Optional[Dict[str, Any]] = None) -> Any:
+                tools: Optional[Dict[str, Any]] = None, generation_name: str = 'theme.request') -> Any:
+        system_prompt = [{'text': self.company_bot.context}]
         try:
-            response = self.invoke(
-                system_prompt=[{'text': self.company_bot.context}],
-                messages=[{'role': 'user', 'content': [
-                    {'text': Template(self.company_bot.end_context or '').render(**context)}
-                ]}],
-                model_name=self.company_bot.llm_model,
-                temperature=self.company_bot.bot_temperature,
-                max_token=self.company_bot.max_token,
-                company_bot=self.company_bot,
-                tools=tools if tools is not None else self.tools,
-                aws_key=os.getenv('SG_REPO_AWS_ACCESS_KEY_ID'),
-                aws_secret_key=os.getenv('SG_REPO_AWS_SECRET_ACCESS_KEY')
-            )
+            messages = [{'role': 'user', 'content': [
+                {'text': Template(self.company_bot.end_context or '').render(**context)}
+            ]}]
         except Exception as e:
             logger.error(
-                f"{log_prefix} attempt={attempt} bot_id={getattr(self.company_bot, 'id', None)} call failed: {e}"
+                f"{log_prefix} attempt={attempt} bot_id={getattr(self.company_bot, 'id', None)} "
+                f"template render failed: {e}"
             )
             return None
-        return extract_tool_payload(response)
+        usage_info = {}
+        started_at = time.monotonic()
+        with llm_generation(
+            generation_name,
+            model=self.company_bot.llm_model,
+            input={'system_prompt': system_prompt, 'messages': messages},
+            metadata={
+                'company_id': getattr(self.company_bot, 'company_id', None),
+                'company_bot_id': getattr(self.company_bot, 'id', None),
+                'attempt': attempt,
+            },
+        ) as generation:
+            try:
+                response = self.invoke(
+                    system_prompt=system_prompt,
+                    messages=messages,
+                    model_name=self.company_bot.llm_model,
+                    temperature=self.company_bot.bot_temperature,
+                    max_token=self.company_bot.max_token,
+                    company_bot=self.company_bot,
+                    tools=tools if tools is not None else self.tools,
+                    aws_key=os.getenv('SG_REPO_AWS_ACCESS_KEY_ID'),
+                    aws_secret_key=os.getenv('SG_REPO_AWS_SECRET_ACCESS_KEY'),
+                    usage_callback=accumulate_usage_callback(usage_info),
+                )
+            except Exception as e:
+                logger.error(
+                    f"{log_prefix} attempt={attempt} bot_id={getattr(self.company_bot, 'id', None)} call failed: {e}"
+                )
+                if generation:
+                    generation.update(level='ERROR', status_message=str(e))
+                return None
+
+            payload = extract_tool_payload(response)
+            if generation:
+                usage_details, cost_details = usage_and_cost_details(usage_info)
+                generation.update(
+                    output=payload,
+                    usage_details=usage_details,
+                    cost_details=cost_details,
+                    metadata={
+                        'latency_ms': round((time.monotonic() - started_at) * 1000, 1),
+                        'company_id': getattr(self.company_bot, 'company_id', None),
+                        'company_bot_id': getattr(self.company_bot, 'id', None),
+                        'attempt': attempt,
+                    },
+                )
+        return payload
 
 
 class ThemeClassifier(BedrockToolCaller):
@@ -453,7 +493,10 @@ class ThemeClassifier(BedrockToolCaller):
 
         for attempt in range(1, total_attempts + 1):
             started_at = time.monotonic()
-            payload = self.request(self._prompt_context(document, feedback), log_prefix, attempt)
+            payload = self.request(
+                self._prompt_context(document, feedback), log_prefix, attempt,
+                generation_name='theme_classify.request',
+            )
             if isinstance(payload, dict):
                 primary, primary_errors = self.rules.validate_primary(payload.get('primary_theme'))
                 matches = self.match_validator.validate(payload.get(MATCHED_SECONDARY_FIELD))
@@ -558,7 +601,10 @@ class SecondaryThemeGenerator(BedrockToolCaller):
                 'needed': needed,
                 'document': self.document_context(document),
             }
-            payload = self.request(context, log_prefix, attempt, tools=tools)
+            payload = self.request(
+                context, log_prefix, attempt, tools=tools,
+                generation_name='theme_generate.request',
+            )
             if isinstance(payload, dict):
                 result = self.rules.validate_new_secondary(payload.get(NEW_SECONDARY_FIELD), needed, blocked_names)
             else:
