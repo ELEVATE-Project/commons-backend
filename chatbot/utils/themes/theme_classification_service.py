@@ -25,6 +25,7 @@ from chatbot.models import (
     CompanyBot, KeyValue, Media, MediaSecondaryTheme, ResourceTheme, SecondaryThemeMatchType, ThemeStatus
 )
 from chatbot.utils.knowledge_service.metadata_backfill import build_extractor, fill_missing_metadata, read_media_file
+from chatbot.utils.tracing.langfuse_client import leaf_span
 from chatbot.utils.themes.theme_classifier import (
     ClassifiedTheme, DocumentMetadata, SecondaryCandidate, SecondaryThemeGenerator, SecondaryThemeSettings,
     ThemeClassification, ThemeClassifier, ThemeOption, describe_theme, is_token_variant, load_json_field,
@@ -311,9 +312,19 @@ class MediaThemeClassificationService:
             f"prefiltered={candidate_total > len(candidates)}"
         )
 
-        classification = ThemeClassifier(
-            company_bot, themes, fallback, invoke=self.invoke, candidates=candidates, settings=settings
-        ).classify(document, log_prefix=self.log_prefix)
+        with leaf_span(
+            'theme_match',
+            input={'title': document.title, 'candidates_sent': len(candidates)},
+        ) as match_span:
+            classification = ThemeClassifier(
+                company_bot, themes, fallback, invoke=self.invoke, candidates=candidates, settings=settings
+            ).classify(document, log_prefix=self.log_prefix)
+            if match_span:
+                match_span.update(output={
+                    'primary_theme': classification.primary.code,
+                    'confidence': classification.primary.confidence,
+                    'needs_review': classification.needs_review,
+                })
         generated = self._generate_new_secondary(document, themes, fallback, classification, candidates, settings)
         links = self.save_classification(classification, generated, settings)
         self._queue_vector_sync(other_params)
@@ -398,10 +409,14 @@ class MediaThemeClassificationService:
         generator = SecondaryThemeGenerator(
             generator_bot, themes, fallback, invoke=self.invoke, retries=settings.generation_retries
         )
-        return generator.generate(
-            document, classification.primary, classification.matched_secondary,
-            [candidate.name for candidate in candidates], needed, log_prefix=self.log_prefix,
-        )
+        with leaf_span('theme_generate', input={'needed': needed, 'matched': matched_count}) as gen_span:
+            generated = generator.generate(
+                document, classification.primary, classification.matched_secondary,
+                [candidate.name for candidate in candidates], needed, log_prefix=self.log_prefix,
+            )
+            if gen_span:
+                gen_span.update(output={'generated_count': len(generated)})
+        return generated
 
     def save_classification(self, classification: ThemeClassification, generated: Sequence[ClassifiedTheme],
                             settings: SecondaryThemeSettings) -> List[SecondaryThemeLink]:

@@ -272,7 +272,7 @@ class DocumentExtractor:
             content_bytes: bytes,
             file_extension: str,
             extract_mode: str = "full"
-    ) -> Tuple[str, List[Dict[str, Any]], str, List[str], Any]:
+    ) -> Tuple[str, List[Dict[str, Any]], str, List[str], Any, Dict[str, Any]]:
         """Internal method to extract content from file bytes"""
         file_extension = file_extension.lower().strip('.')
         text = ""
@@ -280,20 +280,30 @@ class DocumentExtractor:
         comprehensive_text = ""
         hyperlinks = []
         media_type = None
+        extraction_stats = {
+            'pages_total': None,
+            'pages_with_ocr': 0,
+            'ocr_page_numbers': [],
+            'extraction_method': 'text',
+        }
 
         skip_text = extract_mode == "urls_only"
         skip_urls = extract_mode == "limited"
 
         if file_extension == 'pdf':
             if not skip_urls:
-                comprehensive_text, hyperlinks = self.pdf_extractor.extract_comprehensive_content_for_urls(
+                comprehensive_text, hyperlinks, extraction_stats = self.pdf_extractor.extract_comprehensive_content_for_urls(
                     content_bytes)
 
             if not skip_text:
                 if extract_mode == "full":
                     text = comprehensive_text
+                    # comprehensive_text has no OCR fallback (it's PyMuPDF-only, for hyperlink
+                    # scanning); fall back to the OCR-capable extractor for scanned PDFs.
+                    if not text or len(text.strip()) < 50:
+                        text, extraction_stats = self.pdf_extractor.extract_text_enhanced(content_bytes)
                 else:
-                    text = self.pdf_extractor.extract_text_enhanced(content_bytes)
+                    text, extraction_stats = self.pdf_extractor.extract_text_enhanced(content_bytes)
 
                 max_chars = self.subdoc_max_chars if extract_mode == "limited" else self.main_doc_max_chars
                 if len(text) > max_chars:
@@ -402,7 +412,7 @@ class DocumentExtractor:
         if hyperlinks:
             comprehensive_text = comprehensive_text + "\n\n=== EXTRACTED HYPERLINKS ===\n" + "\n".join(hyperlinks)
 
-        return text, images, comprehensive_text, hyperlinks, media_type
+        return text, images, comprehensive_text, hyperlinks, media_type, extraction_stats
 
     def extract_text_from_url(self, url: str, is_subdoc: bool = False, is_source_doc: bool = False) -> Tuple[
         str, List[Dict[str, Any]], Any, Dict[str, Any], str]:
@@ -443,7 +453,7 @@ class DocumentExtractor:
                 extract_mode = "full"
 
             # Use unified extraction method
-            text, images, full_text_for_url_extraction, extracted_hyperlinks, media_type = self._extract_content_from_bytes(
+            text, images, full_text_for_url_extraction, extracted_hyperlinks, media_type, _ = self._extract_content_from_bytes(
                 content_bytes, file_ext, extract_mode
             )
 
@@ -519,17 +529,22 @@ class DocumentExtractor:
                     content_bytes = content_bytes.encode('utf-8')
 
             # Use unified extraction method (full mode for local files)
-            text, images, comprehensive_text, hyperlinks, media_type = self._extract_content_from_bytes(
+            text, images, comprehensive_text, hyperlinks, media_type, extraction_stats = self._extract_content_from_bytes(
                 content_bytes, file_extension, extract_mode="full"
             )
 
             logger.info(f"Extracted from file: {len(text)} chars, {len(comprehensive_text)} comprehensive chars")
 
-            return text, images, comprehensive_text, media_type
+            return text, images, comprehensive_text, media_type, extraction_stats
 
         except Exception as e:
             logger.error(f"Error extracting from file: {e}")
-            return "", [], ""
+            return "", [], "", None, {
+                'pages_total': None,
+                'pages_with_ocr': 0,
+                'ocr_page_numbers': [],
+                'extraction_method': 'text',
+            }
 
     def read_document(self, file_path: str) -> str:
         """Extract text content from various document formats"""
@@ -537,7 +552,7 @@ class DocumentExtractor:
         file_ext = file_path.suffix.lower().strip('.')
 
         try:
-            text, _, _, _ = self.extract_text_from_file(file_path, file_ext)
+            text, _, _, _, _ = self.extract_text_from_file(file_path, file_ext)
             return text
         except Exception as e:
             raise Exception(f"Error reading document: {str(e)}")
@@ -824,7 +839,7 @@ class DocumentExtractor:
         """Process document from file path"""
         try:
             # Read document content with enhanced extraction
-            text_content, extracted_images, comprehensive_text_for_urls, _ = self.extract_text_from_file(
+            text_content, extracted_images, comprehensive_text_for_urls, _, _ = self.extract_text_from_file(
                 file_path, Path(file_path).suffix.strip('.')
             )
 

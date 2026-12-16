@@ -3,12 +3,14 @@ from django.utils.decorators import method_decorator
 from django.http import JsonResponse
 from django.views import View
 from chatbot.models import Profile, FileTypeChoices, CompanyBot
+import base64
 import json
 import tempfile
 import uuid
 from chatbot.celery_tasks.knowledge_service.tag_tasks import get_auto_extracted_data
 from chatbot.utils.knowledge_service.auto_tag_utils import TagProcessor
 from chatbot.utils.knowledge_service.cache_manager import CacheManager
+from chatbot.utils.tracing.langfuse_client import leaf_span, stage_trace, update_trace_output
 
 
 @method_decorator(staff_member_required, name='dispatch')
@@ -42,82 +44,101 @@ class BatchMediaExtractView(View):
 
             print(f"Processing {len(files)} files with indices: {file_indices}")
 
-            for i, file in enumerate(files):
-                # Only allow the supported document types. Any other file is
-                # ignored entirely — not cached, not processed, not returned.
-                file_ext = file.name.rsplit('.', 1)[-1].lower() if '.' in file.name else ''
-                if not FileTypeChoices.is_valid_extension(file_ext):
-                    print(
-                        f"Ignoring unsupported file '{file.name}' "
-                        f"(extension: '{file_ext or 'none'}')"
-                    )
-                    continue
+            with stage_trace(
+                'batch_media_extract',
+                session_id=session_id,
+                metadata={'company_bot_id': company_bot_id, 'file_count': len(files)},
+                input={'file_count': len(files)},
+            ):
+                for i, file in enumerate(files):
+                    # Only allow the supported document types. Any other file is
+                    # ignored entirely — not cached, not processed, not returned.
+                    file_ext = file.name.rsplit('.', 1)[-1].lower() if '.' in file.name else ''
+                    if not FileTypeChoices.is_valid_extension(file_ext):
+                        print(
+                            f"Ignoring unsupported file '{file.name}' "
+                            f"(extension: '{file_ext or 'none'}')"
+                        )
+                        continue
 
-                try:
-                    # Use provided file index or generate unique one
-                    if i < len(file_indices) and file_indices[i]:
-                        file_index = int(file_indices[i])
-                    else:
-                        # Generate unique index if not provided
-                        file_index = int(time.time() * 1000000) + i
+                    with leaf_span(
+                        f'process_file:{file.name}',
+                        input={'filename': file.name},
+                    ) as file_span:
+                        try:
+                            # Use provided file index or generate unique one
+                            if i < len(file_indices) and file_indices[i]:
+                                file_index = int(file_indices[i])
+                            else:
+                                # Generate unique index if not provided
+                                file_index = int(time.time() * 1000000) + i
 
-                    print(f"Processing file {i}: {file.name} with index {file_index}")
+                            print(f"Processing file {i}: {file.name} with index {file_index}")
 
-                    # Store file for retry purposes with sanitized cache key
-                    file_key = CacheManager.cache_file(file, session_id, file_index)
+                            # Store file for retry purposes with sanitized cache key
+                            file_key = CacheManager.cache_file(file, session_id, file_index)
 
-                    data = self.extract_file_data(
-                        file=file,
-                        company_bot=company_bot,
-                        file_index=file_index,  # Use unique index
-                        request=request
-                    )
-                    if data.get('error') or data.get('error_type'):
-                        raise Exception(data.get('error', 'AI extraction failed'))
+                            data = self.extract_file_data(
+                                file=file,
+                                company_bot=company_bot,
+                                file_index=file_index,  # Use unique index
+                                request=request
+                            )
+                            if data.get('error') or data.get('error_type'):
+                                raise Exception(data.get('error', 'AI extraction failed'))
 
-                    data['status'] = 'success'
-                    data['error'] = None
-                    data['session_id'] = session_id
-                    data['file_key'] = file_key
+                            data['status'] = 'success'
+                            data['error'] = None
+                            data['session_id'] = session_id
+                            data['file_key'] = file_key
 
-                    print(f"Successfully processed file {file.name}, cache key: {file_key}")
+                            print(f"Successfully processed file {file.name}, cache key: {file_key}")
+                            if file_span:
+                                file_span.update(output={'status': 'success', 'file_key': file_key})
 
-                except Exception as e:
-                    print(f"Error processing file {file.name}: {e}")
+                        except Exception as e:
+                            print(f"Error processing file {file.name}: {e}")
 
-                    # For failed extractions, still cache the file
-                    if i < len(file_indices) and file_indices[i]:
-                        file_index = int(file_indices[i])
-                    else:
-                        file_index = int(time.time() * 1000000) + i
+                            # For failed extractions, still cache the file
+                            if i < len(file_indices) and file_indices[i]:
+                                file_index = int(file_indices[i])
+                            else:
+                                file_index = int(time.time() * 1000000) + i
 
-                    file_key = CacheManager.cache_file(file, session_id, file_index)
+                            file_key = CacheManager.cache_file(file, session_id, file_index)
 
-                    data = {
-                        'filename': file.name,
-                        'status': 'error',
-                        'error': str(e),
-                        'file_index': file_index,
-                        'session_id': session_id,
-                        'file_key': file_key,
-                        'name': file.name,
-                        'media_type': self.get_media_type(file.name),
-                        'description': f'Extracted from {file.name}',
-                        'extracted_text': '',
-                        'priority': 'P1',
-                        'tags': [],
-                        'manual_tags': [],
-                        'auto_tags': [],
-                        'auto_tag_task_id': None,
-                        'auto_tags_ready': True,
-                        'key_values': [],
-                        'subdocument': [],
-                        'images': []
-                    }
+                            data = {
+                                'filename': file.name,
+                                'status': 'error',
+                                'error': str(e),
+                                'file_index': file_index,
+                                'session_id': session_id,
+                                'file_key': file_key,
+                                'name': file.name,
+                                'media_type': self.get_media_type(file.name),
+                                'description': f'Extracted from {file.name}',
+                                'extracted_text': '',
+                                'priority': 'P1',
+                                'tags': [],
+                                'manual_tags': [],
+                                'auto_tags': [],
+                                'auto_tag_task_id': None,
+                                'auto_tags_ready': True,
+                                'key_values': [],
+                                'subdocument': [],
+                                'images': []
+                            }
+                            if file_span:
+                                file_span.update(level='ERROR', status_message=str(e))
 
-                extracted_data.append(data)
+                    extracted_data.append(data)
 
-            print(f"Completed processing {len(extracted_data)} files")
+                print(f"Completed processing {len(extracted_data)} files")
+                update_trace_output({
+                    'total': len(extracted_data),
+                    'success': sum(1 for d in extracted_data if d.get('status') == 'success'),
+                    'error': sum(1 for d in extracted_data if d.get('status') == 'error'),
+                })
 
             return JsonResponse({
                 'success': True,
@@ -159,11 +180,14 @@ class BatchMediaExtractView(View):
                 f"File size ({file_size_mb:.2f} MB) exceeds the maximum allowed size of {max_file_size_mb} MB. "
                 f"Please reduce the file size.")
 
-        # Save file temporarily
+        # Save file temporarily. This path only exists in this (backend) container, so
+        # also send the raw bytes along for the Celery task below, which may run in a
+        # separate celery-worker container that can't see this tempfile.
+        file_bytes = b''.join(file.chunks())
         with tempfile.NamedTemporaryFile(delete=False, suffix=f".{file_extension}") as tmp:
-            for chunk in file.chunks():
-                tmp.write(chunk)
+            tmp.write(file_bytes)
             tmp_path = tmp.name
+        file_content_b64 = base64.b64encode(file_bytes).decode('ascii')
 
         user_profile = None
         company = None
@@ -194,7 +218,8 @@ class BatchMediaExtractView(View):
             file_path=tmp_path,
             company_bot_id=company_bot.id if company_bot else None,
             file_extension=file_extension,
-            other_data=other_data
+            other_data=other_data,
+            file_content_b64=file_content_b64
         )
         base_name = file.name.rsplit('.', 1)[0] if '.' in file.name else file.name
 

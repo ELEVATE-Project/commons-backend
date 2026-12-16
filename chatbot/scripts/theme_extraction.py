@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from chatbot.models import Story, ChatSession, CompanyChat, CompanyBot, Theme, ThemeType
 from jinja2 import Template
 import json_repair
@@ -12,6 +13,7 @@ from botocore.exceptions import ClientError
 from chatbot.llm_models.llm_script import handle_bedrock_model
 
 from chatbot.utils.chat_utils import format_message_as_per_bedrock_format
+from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details
 
 logger = logging.getLogger('django')
 llm_retry_number = int(os.getenv('LLM_RETRY_NUMBER', 3))
@@ -189,22 +191,66 @@ def extract_themes_for_story(story):
             logger.info("Using default tools as CompanyBot has no tool_context")
 
         # Call LLM to extract themes
-        response = handle_bedrock_model(
-            system_prompt=formatted_prompt,
-            messages=messages,
-            model_name=theme_bot.llm_model,
-            temperature=theme_bot.bot_temperature,
-            max_token=theme_bot.max_token,
-            company_bot=theme_bot,
-            tools=tools
-        )
+        usage_info = {}
+        started_at = time.monotonic()
+        with llm_generation(
+            'theme.extract',
+            model=theme_bot.llm_model,
+            input={'master_themes': master_themes},
+            metadata={
+                'company_id': getattr(theme_bot, 'company_id', None),
+                'company_bot_id': theme_bot.id,
+                'bot_route': theme_bot.route,
+            },
+        ) as generation:
+            response = handle_bedrock_model(
+                system_prompt=formatted_prompt,
+                messages=messages,
+                model_name=theme_bot.llm_model,
+                temperature=theme_bot.bot_temperature,
+                max_token=theme_bot.max_token,
+                company_bot=theme_bot,
+                tools=tools,
+                usage_callback=usage_info.update,
+            )
+            latency_ms = round((time.monotonic() - started_at) * 1000, 1)
 
-        logger.info(f"LLM response for Story ID {story.id}: {response}")
-        result = get_clean_output(response=response)
-        logger.info(f"Cleaned result: {result}")
+            logger.info(f"LLM response for Story ID {story.id}: {response}")
+            result = get_clean_output(response=response)
+            logger.info(f"Cleaned result: {result}")
 
-        if result and isinstance(result, str):
-            result = json_repair.repair_json(result, return_objects=True)
+            if result and isinstance(result, str):
+                result = json_repair.repair_json(result, return_objects=True)
+
+            if generation:
+                usage_details, cost_details = usage_and_cost_details(usage_info)
+                generation.update(
+                    output=result,
+                    usage_details=usage_details,
+                    cost_details=cost_details,
+                    metadata={
+                        'latency_ms': latency_ms,
+                        'company_id': getattr(theme_bot, 'company_id', None),
+                        'company_bot_id': theme_bot.id,
+                        'bot_route': theme_bot.route,
+                    },
+                )
+
+                if result and isinstance(result, dict):
+                    scored_themes = result.get('domain_themes', []) + result.get('issue_themes', [])
+                    if scored_themes:
+                        matched = [t for t in scored_themes if t in master_themes]
+                        match_ratio = len(matched) / len(scored_themes)
+                        new_ones = [t for t in scored_themes if t not in matched]
+                        comment = f"{len(matched)}/{len(scored_themes)} themes matched master list"
+                        if new_ones:
+                            comment += f" — {', '.join(repr(t) for t in new_ones)} is new"
+                        generation.score(
+                            name='theme_master_list_match',
+                            value=round(match_ratio, 3),
+                            data_type='NUMERIC',
+                            comment=comment,
+                        )
 
         # Extract themes from result
         if result and isinstance(result, dict):

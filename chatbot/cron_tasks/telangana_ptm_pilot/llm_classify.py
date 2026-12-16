@@ -1,7 +1,9 @@
+import time
 import traceback
 
 from chatbot.llm_models.llm_script import handle_bedrock_model
 from chatbot.models.company_models import CompanyBot
+from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details
 
 BOT_ROUTE = '/classify-school-telangana-ptm'
 
@@ -46,20 +48,46 @@ def _call_llm(
 ) -> tuple[int, dict | None]:
     system_prompt = [{'text': company_bot.context}]
     messages = [{'role': 'user', 'content': [{'text': _build_user_prompt(message, candidates)}]}]
-    try:
-        result = handle_bedrock_model(
-            company_bot=company_bot,
-            system_prompt=system_prompt,
-            messages=messages,
-            model_name=company_bot.llm_model,
-            temperature=company_bot.bot_temperature,
-            max_token=company_bot.max_token,
-        )
-        return idx, _parse_bedrock_result(result)
-    except Exception as e:
-        traceback.print_exc()
-        print(f"  [row {idx}] Bedrock error: {e}")
-        return idx, None
+    usage_info = {}
+    started_at = time.monotonic()
+    with llm_generation(
+        'fuzzy_match.llm_classify',
+        model=company_bot.llm_model,
+        input={'system_prompt': system_prompt, 'messages': messages},
+        metadata={'row': idx, 'candidate_count': len(candidates), 'company_bot_id': company_bot.id},
+    ) as generation:
+        try:
+            result = handle_bedrock_model(
+                company_bot=company_bot,
+                system_prompt=system_prompt,
+                messages=messages,
+                model_name=company_bot.llm_model,
+                temperature=company_bot.bot_temperature,
+                max_token=company_bot.max_token,
+                usage_callback=usage_info.update,
+            )
+            parsed = _parse_bedrock_result(result)
+        except Exception as e:
+            traceback.print_exc()
+            print(f"  [row {idx}] Bedrock error: {e}")
+            if generation:
+                generation.update(level='ERROR', status_message=str(e))
+            return idx, None
+
+        if generation:
+            usage_details, cost_details = usage_and_cost_details(usage_info)
+            generation.update(
+                output=parsed,
+                usage_details=usage_details,
+                cost_details=cost_details,
+                metadata={
+                    'row': idx,
+                    'candidate_count': len(candidates),
+                    'company_bot_id': company_bot.id,
+                    'latency_ms': round((time.monotonic() - started_at) * 1000, 1),
+                },
+            )
+        return idx, parsed
 
 
 def llm_classify(

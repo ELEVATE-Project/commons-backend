@@ -1,11 +1,13 @@
 import json
 import logging
+import time
 from typing import Dict, Any, List
 from jinja2 import Template
 import json_repair
 from chatbot.llm_models.llm_script import handle_bedrock_model
 import os
 from chatbot.utils.knowledge_service.base.extraction_utils import find_explicit_tag_sections
+from chatbot.utils.tracing.langfuse_client import llm_generation, usage_and_cost_details
 
 logger = logging.getLogger('django')
 
@@ -173,17 +175,37 @@ class AIContentProcessor:
             }]
 
             print("Bedrock: Extraction call started.")
-            response = handle_bedrock_model(
-                system_prompt=system_prompt,
-                messages=messages,
-                model_name=company_bot.llm_model,
-                temperature=company_bot.bot_temperature,
-                max_token=company_bot.max_token,
-                company_bot=company_bot,
-                tools=tool_context_data,
-                aws_key=os.getenv('SG_REPO_AWS_ACCESS_KEY_ID'),
-                aws_secret_key=os.getenv('SG_REPO_AWS_SECRET_ACCESS_KEY')
-            )
+            usage_info = {}
+            started_at = time.monotonic()
+            with llm_generation(
+                'ai_extraction.enhance',
+                model=company_bot.llm_model,
+                input={'system_prompt': system_prompt, 'messages': messages},
+            ) as generation:
+                response = handle_bedrock_model(
+                    system_prompt=system_prompt,
+                    messages=messages,
+                    model_name=company_bot.llm_model,
+                    temperature=company_bot.bot_temperature,
+                    max_token=company_bot.max_token,
+                    company_bot=company_bot,
+                    tools=tool_context_data,
+                    aws_key=os.getenv('SG_REPO_AWS_ACCESS_KEY_ID'),
+                    aws_secret_key=os.getenv('SG_REPO_AWS_SECRET_ACCESS_KEY'),
+                    usage_callback=usage_info.update,
+                )
+                if generation:
+                    usage_details, cost_details = usage_and_cost_details(usage_info)
+                    generation.update(
+                        output=response,
+                        usage_details=usage_details,
+                        cost_details=cost_details,
+                        metadata={
+                            'latency_ms': round((time.monotonic() - started_at) * 1000, 1),
+                            'company_id': getattr(company_bot, 'company_id', None),
+                            'company_bot_id': getattr(company_bot, 'id', None),
+                        },
+                    )
             logger.info(f"Bedrock response type: {type(response)}")
             logger.info("Bedrock response:\n%s", json.dumps(response, indent=2))
             print(f"Bedrock response type: {type(response)}")
