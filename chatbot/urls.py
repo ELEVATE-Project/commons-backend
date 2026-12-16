@@ -4,7 +4,8 @@ from chatbot.views.Media import drive_upload
 from chatbot.views.Media.media_tracking_views import MediaViewTrackAPIView, MediaDownloadTrackAPIView, \
     SolutionDownloadTrackView
 from chatbot.views.Media.save_views import BatchMediaSaveView, BatchMediaRetrySaveView
-from chatbot.views.Media.status_views import BatchMediaTaskStatusView, VectorDBTaskStatusView
+from chatbot.views.Media.status_views import BatchMediaTaskStatusView, VectorDBTaskStatusView, \
+    VectorIndexingCallbackView
 from chatbot.views.Media.upload_views import BatchMediaUploadView
 
 from chatbot.views.Media.document_upload_view import DocumentUploadView 
@@ -26,7 +27,7 @@ from chatbot.views.drf_views import CompanyChatListCreateView, CompanyChatRetrie
     CompanyBotListCreateView, CompanyBotRetrieveUpdateDestroyView, ProfileListCreateView, \
     ProfileRetrieveUpdateDestroyView, ChatSessionListCreateView, ChatSessionRetrieveUpdateDestroyView, \
     ChatSessionRetrieveUpdateDestroyViewSession, BotVernacularListCreateView, BotVernacularRetrieveUpdateDestroyView, \
-    FlowImageConfigView, FlowLanguagesView, FlowConnectionInfoView, RepositoryListView
+    FlowImageConfigView, FlowLanguagesView, FlowConnectionInfoView, RepositoryListView, RepositoryDetailView
 from chatbot.views.mitra_views import \
     create_project_view
 from chatbot.views.recommendation import generate_recommendation
@@ -95,6 +96,7 @@ urlpatterns = [
     path('api/flow-languages/', FlowLanguagesView.as_view(), name='flow-languages'),
     path('api/flow-connection-info/', FlowConnectionInfoView.as_view(), name='flow-connection-info'),
     path('api/repositories/', RepositoryListView.as_view(), name='repository-list'),
+    path('api/repositories/<uuid:pk>/', RepositoryDetailView.as_view(), name='repository-detail'),
 
     path('api/save-company-chat/', save_chats_view, name="save-company-chat"),
     path('api/create-chatsession/', create_chatsession, name="create-chatsession"),
@@ -136,6 +138,7 @@ urlpatterns = [
     path('admin/media/retry-save/', BatchMediaRetrySaveView.as_view(), name='chatbot_media_retry_save'),
 
     path('admin/media/vector-db-task-status/', VectorDBTaskStatusView.as_view(), name='chatbot_media_vector_db_task_status'),
+    path('api/media/vector-callback/', VectorIndexingCallbackView.as_view(), name='media_vector_callback'),
 
     # generic batch upload URLs
     path('admin/<str:app_label>/<str:model_name>/batch-upload/', GenericBatchUploadView.as_view(),

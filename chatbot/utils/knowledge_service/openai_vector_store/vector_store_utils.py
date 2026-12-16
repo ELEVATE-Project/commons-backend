@@ -107,6 +107,10 @@ def delete_file_from_vector_store(media):
     Remove a file from an OpenAI Vector Store
     """
 
+    file_id = getattr(media, "external_file_id", None)
+    if not file_id:
+        return 404, None
+
     try:
         vector_store_id = get_vector_store_id(media)
         print("vector store id: ", vector_store_id)
@@ -122,6 +126,8 @@ def delete_file_from_vector_store(media):
             timeout=60,
         )
 
+        if response.status_code == 404:
+            return 404, None
         response.raise_for_status()
         data = response.json()
 

@@ -1,2 +1,5 @@
 EMPTY_DRIVE_FOLDER_MESSAGE = 'This Google Drive Folder is Empty!'
 NOT_PUBLIC_DRIVE_FOLDER_MESSAGE = 'This Google Drive Folder is not public!'
+DRIVE_IMPORT_ALL_FAILED_MESSAGE = 'All files failed to import.'
+DRIVE_IMPORT_PARTIAL_MESSAGE = '{failed_count} of {total_count} files failed to import.'
+DRIVE_IMPORT_INDEXING_FAILED_MESSAGE = 'Some files failed to import.'

@@ -162,3 +162,6 @@ django-redis
 ############################
 coreapi
 coreschema
+
+# Public Google Drive folder discovery for repository backfill
+gdown==6.0.0
