@@ -17,6 +17,7 @@ from chatbot.utils.knowledge_service.base.extraction_config import FOLLOW_DOCUME
 from chatbot.utils.knowledge_service.base_task_utils import determine_media_type_from_url
 from chatbot.utils.knowledge_service.cache_manager import CacheManager
 from chatbot.utils.knowledge_service.duplicate_detector import DuplicateDetector
+from chatbot.utils.knowledge_service.media_file_source import drive_download_configured
 from chatbot.utils.themes.theme_classification_service import enqueue_theme_classification
 from django.core.files.base import ContentFile
 import base64
@@ -355,7 +356,12 @@ class BatchMediaSaveView(View):
                     source_provider=item_data.get('source_provider') or CONSTANTS.LOCAL,
                 )
 
-                if file_content and file_name:
+                # A Google Drive file is not saved to storage: it is downloaded from its Drive link when needed.
+                # Until the Drive download keys are set in .env, it is saved to storage as before.
+                downloads_from_drive = (
+                    self.is_google_drive_import(item_data) and media.url and drive_download_configured()
+                )
+                if file_content and file_name and not downloads_from_drive:
                     from django.core.files.base import ContentFile
                     media.file.save(file_name, ContentFile(file_content), save=False)
 
