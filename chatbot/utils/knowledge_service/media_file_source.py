@@ -25,6 +25,8 @@ GOOGLE_DOCS_HOSTNAME = os.getenv('GOOGLE_DOCS_HOSTNAME')
 GOOGLE_DOCS_KINDS = tuple(kind.strip() for kind in os.getenv('GOOGLE_DOCS_KINDS', '').split(',') if kind.strip())
 _download_timeout = os.getenv('GOOGLE_DRIVE_DOWNLOAD_TIMEOUT_SECONDS', '').strip()
 GOOGLE_DRIVE_DOWNLOAD_TIMEOUT_SECONDS = int(_download_timeout) if _download_timeout.isdigit() else None
+# How much of a file check_drive_copy reads: enough to tell it can be downloaded, without downloading all of it
+DRIVE_CHECK_BYTES = 64 * 1024
 
 
 class MediaFileUnavailable(Exception):
@@ -68,10 +70,11 @@ def google_docs_kind(url):
     return kind if parsed.netloc == GOOGLE_DOCS_HOSTNAME and kind in GOOGLE_DOCS_KINDS else None
 
 
-def download_drive_file(url, file_format):
+def download_drive_file(url, file_format, check_only=False):
     """
     The bytes of a public Google Drive file, downloaded without signing in. The file as uploaded is tried first;
     a native Google Docs, Sheets or Slides file has none, so it is then exported in file_format, as the import did.
+    With check_only, only the start of the file is read and returned: enough to tell it can be downloaded.
     """
     file_id = drive_file_id(url)
     kind = google_docs_kind(url)
@@ -88,25 +91,23 @@ def download_drive_file(url, file_format):
         ) from e
     for download_url in download_urls:
         try:
-            response = requests.get(download_url, timeout=GOOGLE_DRIVE_DOWNLOAD_TIMEOUT_SECONDS)
+            response = requests.get(download_url, timeout=GOOGLE_DRIVE_DOWNLOAD_TIMEOUT_SECONDS, stream=check_only)
+            with response:
+                # A missing, private or not downloadable file gets an HTML page instead of the file
+                if response.status_code == 200 and not response.headers.get('Content-Type', '').startswith('text/html'):
+                    return next(response.iter_content(DRIVE_CHECK_BYTES), b'') if check_only else response.content
         except requests.RequestException as e:
             raise MediaFileUnavailable(f"Google Drive file {file_id} could not be downloaded: {e}") from e
-        # A missing, private or not downloadable file gets an HTML page instead of the file
-        if response.status_code == 200 and not response.headers.get('Content-Type', '').startswith('text/html'):
-            return response.content
     raise MediaFileUnavailable(
         f"Google Drive file {file_id} could not be downloaded; it may have been deleted or made private"
     )
 
 
-def get_media_file_content(media):
+def _drive_file_extension(media):
     """
-    The file's name and bytes: read from storage when the file is saved there, otherwise downloaded from its
-    Google Drive link. The name ends with the file's extension, which the Vector service and the extractors go by.
+    The extension a Media downloaded from Google Drive is given ('.pdf', or '' when its type is unknown).
+    Raises MediaFileUnavailable when the Drive download settings are not set in .env or it has no Drive link.
     """
-    if media.file:
-        with media.file.open('rb') as file:
-            return media.file.name.split('/')[-1], file.read()
     missing = missing_drive_download_settings()
     if missing:
         raise MediaFileUnavailable(
@@ -116,6 +117,31 @@ def get_media_file_content(media):
     if not drive_file_id(media.url):
         raise MediaFileUnavailable(f"Media {media.id} has no stored file and no Google Drive link")
     from chatbot.models.enums import FileTypeChoices
-    extension = FileTypeChoices.get_extension_mapping().get(media.media_type, '')
+    return FileTypeChoices.get_extension_mapping().get(media.media_type, '')
+
+
+def check_drive_copy(media):
+    """
+    Raises MediaFileUnavailable unless the file can be downloaded from its Google Drive link, as
+    get_media_file_content would download it. Only the start of the file is read.
+    """
+    download_drive_file(media.url, _drive_file_extension(media).lstrip('.'), check_only=True)
+
+
+def get_media_file_content(media):
+    """
+    The file's name and bytes: read from storage when the file is saved there, otherwise downloaded from its
+    Google Drive link. The name ends with the file's extension, which the Vector service and the extractors go by.
+    """
+    if media.file:
+        try:
+            with media.file.open('rb') as file:
+                return media.file.name.split('/')[-1], file.read()
+        except FileNotFoundError:
+            # Removed from storage by the repository file cleanup, which another copy of this row may have run on:
+            # a Google Drive file is downloaded from its link instead. Any other file stays not found.
+            if not drive_file_id(media.url):
+                raise
+    extension = _drive_file_extension(media)
     content = download_drive_file(media.url, extension.lstrip('.'))
     return f"{slugify(media.name)[:40] or media.id}{extension}", content
