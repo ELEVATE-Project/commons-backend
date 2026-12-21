@@ -3,6 +3,8 @@
 
 This release tracks each Media file's indexing status. Commons sets Queued when a file is saved; the Vector service reports the rest (Processing, then Completed or Failed) through a callback, and Commons saves each status as it is sent. For Failed, the error says the stage it failed at. A repository import is marked PARTIAL when some of its files fail.
 
+Files imported from Google Drive are no longer saved to S3: Commons downloads each one from its Google Drive link when it needs it. This needs no `.env` keys, but the Commons servers must be able to reach `drive.usercontent.google.com` and `docs.google.com` over HTTPS.
+
 ## 1. Add these keys to .env
 
 Add them to the `commons-backend` secret in Vault for each environment; the deployment builds `.env` from it.
@@ -11,19 +13,11 @@ Add them to the `commons-backend` secret in Vault for each environment; the depl
 # Indexing status (callback from the Vector service)
 VECTOR_CALLBACK_URL=https://<commons-host>/api/media/vector-callback/
 INTERNAL_ACCESS_TOKEN=<same value as INTERNAL_API_TOKEN in the Vector service's .env>
-
-# Google Drive downloads: files imported from Google Drive are no longer saved to S3
-GOOGLE_DRIVE_FILE_DOWNLOAD_URL=https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t
-GOOGLE_DOCS_EXPORT_URL=https://docs.google.com/{kind}/d/{file_id}/export?format={file_format}
-GOOGLE_DOCS_HOSTNAME=docs.google.com
-GOOGLE_DOCS_KINDS=document,spreadsheets,presentation
-GOOGLE_DRIVE_DOWNLOAD_TIMEOUT_SECONDS=300
 ```
 
 - `VECTOR_CALLBACK_URL`: this Commons' callback endpoint, as the Vector service reaches it. Keep the trailing slash. Its host must be in `ALLOWED_HOSTS`, or every callback is refused with 400: if the Vector service reaches Commons through an internal hostname or IP instead of the public domain, add that to `ALLOWED_HOSTS`.
 - `INTERNAL_ACCESS_TOKEN`: must be the same value as `INTERNAL_API_TOKEN` in the Vector service's `.env`, or every callback is refused with 401. If it is already set, keep it.
 - Without `VECTOR_CALLBACK_URL` or `INTERNAL_ACCESS_TOKEN`, nothing breaks, but no indexing status is tracked.
-- Google Drive keys: copy them as written; Commons fills in `{file_id}`, `{kind}` and `{file_format}`. In a hand-written `.env`, put the two URLs in single quotes because they contain `&` (the deployment's `json2env.sh` quotes Vault values itself). Until all five are set, Google Drive imports are still saved to S3. The Commons servers must be able to reach `drive.usercontent.google.com` and `docs.google.com` over HTTPS.
 
 ## 2. Vector service
 
@@ -59,7 +53,7 @@ The Vector servers must be able to reach `VECTOR_CALLBACK_URL` over HTTPS. Allow
 
 Files imported from Google Drive before this release still have their original file in S3. This script deletes those S3 copies; the files are then downloaded from Google Drive when they are needed, like new imports. Files uploaded any other way are never touched.
 
-It needs no new `.env` keys. It uses the existing `S3_BUCKET_NAME`, `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and the five Google Drive keys from step 1.
+It needs no new `.env` keys. It uses the existing `S3_BUCKET_NAME`, `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 
 Run it on each environment's own server, from the `commons-backend` folder. It deletes as soon as it runs; there is no preview.
 

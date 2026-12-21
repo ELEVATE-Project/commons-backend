@@ -17,9 +17,8 @@ unchanged), then the S3 object is deleted; if the delete fails, the row keeps it
 versions, every version of the object is deleted, so the space is freed and not just hidden.
 
 The bucket, region and credentials come from .env, as the application uses them: S3_BUCKET_NAME, AWS_REGION,
-AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. The five Google Drive download keys must be set too. Drive is
-checked with a fixed 1-second delay between files. Every file's result (deleted, kept with the reason, or an
-error) and the totals are logged.
+AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. Drive is checked with a fixed 1-second delay
+between files. Every file's result (deleted, kept with the reason, or an error) and the totals are logged.
 """
 import argparse
 import logging
@@ -211,11 +210,6 @@ def main():
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'shikshalokam_mohini.settings')
     import django
     django.setup()
-    from chatbot.utils.knowledge_service.media_file_source import missing_drive_download_settings
-    missing = missing_drive_download_settings()
-    if missing:
-        # Without them a cleaned file could not be downloaded again for indexing
-        parser.error(f"Google Drive downloads are not set up: {', '.join(missing)} not set in .env")
     return run(S3Bucket.from_env(), args.limit)
 
 
