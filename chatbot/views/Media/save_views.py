@@ -355,7 +355,9 @@ class BatchMediaSaveView(View):
                     source_provider=item_data.get('source_provider') or CONSTANTS.LOCAL,
                 )
 
-                if file_content and file_name:
+                # A Google Drive file is not saved to storage: it is downloaded from its Drive link when needed.
+                downloads_from_drive = self.is_google_drive_import(item_data) and media.url
+                if file_content and file_name and not downloads_from_drive:
                     from django.core.files.base import ContentFile
                     media.file.save(file_name, ContentFile(file_content), save=False)
 

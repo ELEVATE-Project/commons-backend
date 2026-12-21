@@ -4,6 +4,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
+from io import BytesIO
 from typing import Any, Dict, List, Tuple
 
 from django.db import transaction
@@ -14,6 +15,7 @@ from chatbot.models import CompanyBot, KeyValue, Media, Tag, TagChoices, TagSour
 from chatbot.utils.knowledge_service.auto_tag_utils import TagProcessor
 from chatbot.utils.knowledge_service.base.extraction_config import parse_extractor_config
 from chatbot.utils.knowledge_service.extractor.document_extractor import DocumentExtractor
+from chatbot.utils.knowledge_service.media_file_source import get_media_file_content
 from chatbot.utils.knowledge_service.media_utils import build_key_values
 
 logger = logging.getLogger('django')
@@ -58,17 +60,20 @@ def build_extractor(extractor_bot: CompanyBot) -> DocumentExtractor:
 
 
 def read_media_file(media: Media, extractor: DocumentExtractor, log_prefix: str) -> MediaFileContent:
-    if not media.file:
+    # From storage, or from Google Drive for a file imported from there, which is not saved to storage
+    try:
+        file_name, file_content = get_media_file_content(media)
+    except Exception as e:
+        logger.warning(f"{log_prefix} could not read the file: {e}")
         return MediaFileContent()
-    extension = os.path.splitext(media.file.name)[1].lstrip('.').lower()
+    extension = os.path.splitext(file_name)[1].lstrip('.').lower()
     if not extension:
         return MediaFileContent()
 
     try:
-        with media.file.open('rb') as file:
-            extracted = extractor.extract_text_from_file(file, extension)
+        extracted = extractor.extract_text_from_file(BytesIO(file_content), extension)
     except Exception as e:
-        logger.warning(f"{log_prefix} could not read text from file {media.file.name!r}: {e}")
+        logger.warning(f"{log_prefix} could not read text from file {file_name!r}: {e}")
         return MediaFileContent()
     # Success returns (text, images, comprehensive_text, media_type); a failure returns ('', [], '').
     text = (extracted[0] if extracted else '') or ''

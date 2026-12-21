@@ -3,17 +3,21 @@
 
 This release tracks each Media file's indexing status. Commons sets Queued when a file is saved; the Vector service reports the rest (Processing, then Completed or Failed) through a callback, and Commons saves each status as it is sent. For Failed, the error says the stage it failed at. A repository import is marked PARTIAL when some of its files fail.
 
+Files imported from Google Drive are no longer saved to S3: Commons downloads each one from its Google Drive link when it needs it. This needs no `.env` keys, but the Commons servers must be able to reach `drive.usercontent.google.com` and `docs.google.com` over HTTPS.
+
 ## 1. Add these keys to .env
 
 Add them to the `commons-backend` secret in Vault for each environment; the deployment builds `.env` from it.
 
-VECTOR_CALLBACK_URL=https://<commons-host>/api/media/vector-callback/ // this Commons' callback endpoint, as the Vector service reaches it. Keep the trailing slash.
+```
+# Indexing status (callback from the Vector service)
+VECTOR_CALLBACK_URL=https://<commons-host>/api/media/vector-callback/
+INTERNAL_ACCESS_TOKEN=<same value as INTERNAL_API_TOKEN in the Vector service's .env>
+```
 
-INTERNAL_ACCESS_TOKEN=<the Vector service's INTERNAL_API_TOKEN> // must be the same value as `INTERNAL_API_TOKEN` in the Vector service's .env. If it is already set, keep it.
-
-Commons sends `VECTOR_CALLBACK_URL` with each file, and `INTERNAL_ACCESS_TOKEN` in the `internal_access_token` header on every upload, update and delete. The Vector service's callback carries its `INTERNAL_API_TOKEN` in the same header (spelled `internal-access-token`), and Commons checks it against `INTERNAL_ACCESS_TOKEN`; a callback without the matching token is refused with 401. Without `VECTOR_CALLBACK_URL` or `INTERNAL_ACCESS_TOKEN`, no indexing status is tracked.
-
-**Important:** the host in `VECTOR_CALLBACK_URL` must be in `ALLOWED_HOSTS`. If the Vector service reaches Commons through an internal hostname or IP instead of the public domain, add that to `ALLOWED_HOSTS`, or every callback is refused with 400.
+- `VECTOR_CALLBACK_URL`: this Commons' callback endpoint, as the Vector service reaches it. Keep the trailing slash. Its host must be in `ALLOWED_HOSTS`, or every callback is refused with 400: if the Vector service reaches Commons through an internal hostname or IP instead of the public domain, add that to `ALLOWED_HOSTS`.
+- `INTERNAL_ACCESS_TOKEN`: must be the same value as `INTERNAL_API_TOKEN` in the Vector service's `.env`, or every callback is refused with 401. If it is already set, keep it.
+- Without `VECTOR_CALLBACK_URL` or `INTERNAL_ACCESS_TOKEN`, nothing breaks, but no indexing status is tracked.
 
 ## 2. Vector service
 
@@ -29,6 +33,7 @@ Deploy the Vector service first. An older Vector service ignores `callback_url` 
 - `0094_repository_files`, `0095_repository_delete_log`: see Repository Deletion below.
 - `0096_media_status`: adds the indexing status columns to Media.
 - `0097_backfill_media_status`: marks every existing file Completed.
+- `0098_media_file_blank`: lets a Media file be empty, for files imported from Google Drive. It changes no columns.
 
 ## 4. Restart uvicorn and the Celery worker.
 Both read these keys only when they start.
@@ -43,6 +48,27 @@ Upload a file, or edit and save one in admin, then refresh the Media list. The *
 The Vector servers must be able to reach `VECTOR_CALLBACK_URL` over HTTPS. Allow it in any firewall or security group between them.
 
 **Note:** if `VECTOR_CALLBACK_URL` or `INTERNAL_ACCESS_TOKEN` is missing, nothing breaks. Files are indexed while Commons waits for the Vector service's reply, as before, and no status is written (Not tracked).
+
+## 6. Remove the S3 copies of Google Drive imports (after steps 1–5)
+
+Files imported from Google Drive before this release still have their original file in S3. This script deletes those S3 copies; the files are then downloaded from Google Drive when they are needed, like new imports. Files uploaded any other way are never touched.
+
+It needs no new `.env` keys. It uses the existing `S3_BUCKET_NAME`, `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+
+Run it on each environment's own server, from the `commons-backend` folder. It deletes as soon as it runs; there is no preview.
+
+```
+# 1. Delete 10 first, then check them in S3 and on the resource page
+.venv/bin/python -m chatbot.scripts.repository_s3_cleanup.clear_repository_files --limit 10
+
+# 2. Delete the rest (a second run skips files already cleaned)
+.venv/bin/python -m chatbot.scripts.repository_s3_cleanup.clear_repository_files
+```
+
+- A file's S3 copy is deleted only when its Google Drive copy can still be downloaded. These are kept, and logged with the reason: files whose Drive copy was deleted or made private, files with no Drive link (such as documents linked from a website, for which S3 is the only copy), and files whose S3 copy another file also uses.
+- Only the original file is deleted. Thumbnails, Markdown copies and extracted images stay.
+- The log shows each file's result and the totals at the end: files deleted, kept and failed, and the space freed. The bucket size in the AWS console updates about once a day.
+- The app's AWS user needs `s3:GetBucketVersioning` and `s3:DeleteObject`, and for a bucket that keeps versions, also `s3:ListBucketVersions` and `s3:DeleteObjectVersion`: every version is deleted, so the space is freed.
 
 # Release 2.0.0 — Repository Deletion and Media Backfill
 
@@ -87,7 +113,7 @@ The backfill requires `gdown==6.0.0`. This version is pinned because the script 
 ## 3. Apply database migrations
 
 ```bash
-.venv/bin/python manage.py migrate chatbot 0097
+.venv/bin/python manage.py migrate chatbot 0098
 .venv/bin/python manage.py showmigrations chatbot
 ```
 

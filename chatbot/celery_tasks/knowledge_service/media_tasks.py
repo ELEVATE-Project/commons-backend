@@ -6,6 +6,7 @@ from chatbot.utils.database_util import update_single_file, delete_single_file, 
     is_document_indexed, VECTOR_STATUS_TRACKED
 import logging
 
+from chatbot.utils.knowledge_service.media_file_source import MediaFileUnavailable, get_media_file_content
 from chatbot.utils.knowledge_service.openai_vector_store.vector_store_utils import upload_file_to_openai, \
     add_file_to_vector_store, delete_file_from_vector_store
 
@@ -51,12 +52,9 @@ def prepare_vector_db_data(media_id, company_slug=None):
         'updated_at': str(media.updated_at)
     }
 
-    # Add file_size if file exists
-    if media.file:
-        try:
-            metadata['file_size'] = media.file.size
-        except (ValueError, AttributeError):
-            metadata['file_size'] = None
+    # From storage, or from Google Drive for a file imported from there, which is not saved to storage
+    file_name, file_content = get_media_file_content(media)
+    metadata['file_size'] = len(file_content)
 
     # Add organization_url if organization exists
     if company_obj and company_obj.url:
@@ -65,10 +63,6 @@ def prepare_vector_db_data(media_id, company_slug=None):
     for kv in kvs:
         metadata[kv.key] = kv.value
     metadata['tags'] = list(media.tags.values_list('name', flat=True))
-
-    with media.file.open("rb") as file:
-        file_content = file.read()
-    file_name = media.file.name.split("/")[-1]
 
     return media, file_name, file_content, metadata
 
@@ -83,16 +77,23 @@ def record_indexing_reply(media, status_code, response_text):
     if not VECTOR_STATUS_TRACKED or status_code == 202:
         return status_code
     from chatbot.models import Media
-    from chatbot.constants.constants import MEDIA_STATUS_FAILED
     if isinstance(status_code, int) and 200 <= status_code < 300:
         Media.update_status(media.id, None, media.updated_at)
-    elif Media.update_status(media.id, MEDIA_STATUS_FAILED, media.updated_at,
-                             reason=f"Vector DB returned status {status_code}: {response_text}"):
-        logger.error(f"[VectorIndex] media_id={media.id} indexing FAILED: {status_code} {response_text}")
-        if media.repository_id:
-            from chatbot.views.Media.google_drive_integration import roll_up_repository_indexing_failures
-            roll_up_repository_indexing_failures(media.repository_id)
+    else:
+        record_indexing_failure(media, f"Vector DB returned status {status_code}: {response_text}")
     return status_code
+
+
+def record_indexing_failure(media, reason):
+    """FAILED with the reason, when statuses are tracked; a FAILED file can mark its repository PARTIAL."""
+    logger.error(f"[VectorIndex] media_id={media.id} indexing FAILED: {reason}")
+    if not VECTOR_STATUS_TRACKED:
+        return
+    from chatbot.models import Media
+    from chatbot.constants.constants import MEDIA_STATUS_FAILED
+    if Media.update_status(media.id, MEDIA_STATUS_FAILED, media.updated_at, reason=reason) and media.repository_id:
+        from chatbot.views.Media.google_drive_integration import roll_up_repository_indexing_failures
+        roll_up_repository_indexing_failures(media.repository_id)
 
 
 @shared_task
@@ -105,10 +106,15 @@ def save_in_vector_db(media_id, company_slug=None):
     if not Media.objects.select_for_update().filter(pk=media_id).first():
         return 404
     print(f"Save in vector for media_id: {media_id}, company_slug: {company_slug}")
-    media, file_name, file_content, metadata = prepare_vector_db_data(
-        media_id=media_id,
-        company_slug=company_slug
-    )
+    try:
+        media, file_name, file_content, metadata = prepare_vector_db_data(
+            media_id=media_id,
+            company_slug=company_slug
+        )
+    except MediaFileUnavailable as e:
+        # A Google Drive file that was deleted or made private cannot be indexed
+        record_indexing_failure(Media.objects.get(pk=media_id), f"File not available: {e}")
+        return 404
     if media and media.company_bot and media.company_bot.provider == LLMProvider.OPENAI:
         status_code, upload_response = upload_file_to_openai(
             file_name=file_name, file_content=file_content
@@ -192,22 +198,30 @@ def generate_media_preview(self, media_id):
 
         media = Media.objects.get(id=media_id)
 
-        if not media.file:
-            logger.info(f"No file found for media_id {media_id}")
-            return None
-
         temp_file = None
 
-        try:
-            file_path = media.file.path
-        except (NotImplementedError, AttributeError):
-            logger.info(f"File is on S3, downloading for media_id {media_id}")
-            temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(media.file.name)[1])
-            media.file.open('rb')
-            temp_file.write(media.file.read())
-            media.file.close()
+        if not media.file:
+            # A file imported from Google Drive is not in storage; its thumbnail is made from the Drive copy
+            try:
+                file_name, file_content = get_media_file_content(media)
+            except MediaFileUnavailable as e:
+                logger.info(f"No file found for media_id {media_id}: {e}")
+                return None
+            temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(file_name)[1])
+            temp_file.write(file_content)
             temp_file.close()
             file_path = temp_file.name
+        else:
+            try:
+                file_path = media.file.path
+            except (NotImplementedError, AttributeError):
+                logger.info(f"File is on S3, downloading for media_id {media_id}")
+                temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(media.file.name)[1])
+                media.file.open('rb')
+                temp_file.write(media.file.read())
+                media.file.close()
+                temp_file.close()
+                file_path = temp_file.name
 
         thumbnail = ThumbnailGenerator.generate_thumbnail(file_path)
 
