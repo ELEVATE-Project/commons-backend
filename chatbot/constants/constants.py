@@ -72,3 +72,28 @@ PORTAL_STATIC_PATH = '/chatbot/static/portal/'
 PORTAL_STATIC_PATH_PREFIXES = (PORTAL_STATIC_PATH.lstrip('/'), 'static/portal/')
 THEME_LIST_CACHE_KEY = 'resource_themes:list:v1'
 PRIMARY_THEME_LIST_CACHE_KEY = 'resource_themes:primary:list:v1'
+
+# Google Drive API and repository synchronization settings.
+GOOGLE_DRIVE_REAUTH_REQUIRED = 'GOOGLE_DRIVE_REAUTH_REQUIRED'
+GOOGLE_DRIVE_REAUTH_MESSAGE = 'Your Google Drive connection has expired or is invalid. Connect Google Drive again, then retry sync.'
+GOOGLE_DRIVE_ABOUT_URL = 'https://www.googleapis.com/drive/v3/about'
+GOOGLE_DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files'
+GOOGLE_DRIVE_AUTH_TIMEOUT_SECONDS = 10
+GOOGLE_DRIVE_REQUEST_TIMEOUT_SECONDS = 30
+GOOGLE_DRIVE_PAGE_SIZE = 1000
+GOOGLE_DRIVE_FOLDER_CONTENTS_FIELDS = 'kind,nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,md5Checksum,parents,webViewLink)'
+GOOGLE_DOCS_HOSTNAME = 'docs.google.com'
+GOOGLE_DRIVE_FILE_ID_PATTERN = r'[A-Za-z0-9_-]+'
+GOOGLE_EXPORT_MIME_TYPES = {
+    'application/vnd.google-apps.document': 'application/pdf',
+    'application/vnd.google-apps.spreadsheet': 'text/csv',
+    'application/vnd.google-apps.presentation': 'application/pdf',
+}
+REPOSITORY_SYNC_QUEUED = 'QUEUED'
+REPOSITORY_SYNC_RUNNING = 'RUNNING'
+REPOSITORY_SYNC_MANUAL = 'MANUAL'
+REPOSITORY_SYNC_ACTIVE_STATUSES = (REPOSITORY_SYNC_QUEUED, REPOSITORY_SYNC_RUNNING)
+REPOSITORY_BUSY_STATUSES = ('IN-PROGRESS', 'STARTED', 'PENDING', *REPOSITORY_SYNC_ACTIVE_STATUSES)
+REPOSITORY_SYNC_INDEXING_TIMEOUT_SECONDS = 1200
+REPOSITORY_SYNC_INDEXING_POLL_SECONDS = 2
+REPOSITORY_SYNC_ERROR_MAX_LENGTH = 10000

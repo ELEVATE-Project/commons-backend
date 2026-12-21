@@ -13,8 +13,8 @@ import requests
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Q
-from django.http import JsonResponse, FileResponse
-from django.shortcuts import redirect
+from django.http import JsonResponse, FileResponse, Http404
+from django.shortcuts import redirect, get_object_or_404
 from django.views.generic import TemplateView
 from django.views import View
 from django.conf import settings
@@ -27,6 +27,10 @@ from googleapiclient.errors import HttpError
 
 from chatbot.models import Company, CompanyBot, FileDisplayMode, FileTypeChoices, KeyValue, Media, Profile
 from chatbot.models.repository_models import Repository
+from chatbot.utils.repository_tokens import (
+    encrypt_token, decrypt_token, save_repository_credentials,
+    update_repository_credentials,
+)
 from chatbot.views.Media.admin_context import add_media_admin_context
 from chatbot.views.Media.extract_views import BatchMediaExtractView
 from shikshalokam.models.enums import PriorityChoices
@@ -42,13 +46,6 @@ import chatbot.constants.dialogue_messages as MESSAGES
 
 raw_scopes = os.getenv('GOOGLE_DRIVE_SCOPES', 'https://www.googleapis.com/auth/drive.readonly')
 GOOGLE_DRIVE_SCOPES = [scope.strip() for scope in raw_scopes.split(',')]
-
-GOOGLE_EXPORT_MIME_TYPES = {
-    "application/vnd.google-apps.document": "application/pdf",
-    "application/vnd.google-apps.spreadsheet": "text/csv",
-    "application/vnd.google-apps.presentation": "application/pdf",
-}
-
 
 def get_client_secret_path():
     paths_to_try = [
@@ -68,6 +65,10 @@ def get_redirect_uri(request):
 
 
 def get_drive_credentials(request):
+    encrypted = request.session.get('google_credentials_encrypted')
+    if encrypted:
+        return Credentials.from_authorized_user_info(json.loads(decrypt_token(encrypted)))
+    # Compatibility for sessions created before encrypted storage was introduced.
     credentials_data = request.session.get('google_credentials')
     if not credentials_data:
         return None
@@ -146,6 +147,9 @@ class GoogleDriveIntegrationView(TemplateView):
         context['default_bot_id'] = default_bot.id if default_bot else None
         if self.request.path.startswith('/admin/'):
             context['drive_upload_url'] = ENDPOINTS.DRIVE_UPLOAD_URL
+            context['google_drive_auth_url'] = ENDPOINTS.GOOGLE_DRIVE_AUTH_URL
+        else:
+            context['google_drive_auth_url'] = ENDPOINTS.NON_ADMIN_GOOGLE_DRIVE_AUTH_URL
 
         selected_company = None
         company_identifier = (
@@ -175,8 +179,34 @@ class GoogleDriveIntegrationView(TemplateView):
         return context
 
 
+def get_reconnect_repository(request, repository_id):
+    """Use the repository listing access scope and require this user's token row."""
+    from chatbot.views.drf_views import RepositoryListView
+
+    try:
+        repository_id = uuid.UUID(str(repository_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise Http404('Invalid repository ID.') from exc
+    view = RepositoryListView()
+    view.request = request
+    return get_object_or_404(
+        view.get_queryset(), pk=repository_id,
+        provider_type=CONSTANTS.GOOGLE_DRIVE, tokens__user_id=request.user.pk,
+    )
+
+
 class GoogleDriveAuthView(View):
     def get(self, request):
+        reconnect = request.GET.get('reconnect') == '1'
+        if reconnect and not request.user.is_authenticated:
+            from django.contrib.auth.views import redirect_to_login
+            return redirect_to_login(request.get_full_path())
+        request.session.pop('drive_reconnect_user_id', None)
+        request.session.pop('drive_reconnect_repository_id', None)
+        if reconnect:
+            repository = get_reconnect_repository(request, request.GET.get('repository_id'))
+            request.session['drive_reconnect_user_id'] = request.user.pk
+            request.session['drive_reconnect_repository_id'] = str(repository.pk)
         client_secret_path = get_client_secret_path()
         if not os.path.exists(client_secret_path):
             return JsonResponse({
@@ -204,6 +234,24 @@ class GoogleDriveAuthView(View):
 
 class GoogleDriveCallbackView(View):
     def get(self, request):
+        repository_list_url = (ENDPOINTS.LIST_REPOSITORIES_URL if request.path.startswith('/admin/')
+                               else ENDPOINTS.NON_ADMIN_LIST_REPOSITORIES_URL)
+        reconnect_user_id = request.session.get('drive_reconnect_user_id')
+        if reconnect_user_id is not None:
+            if not request.user.is_authenticated or request.user.pk != reconnect_user_id:
+                return JsonResponse({'error': 'Sign in with the user who started Google Drive reconnection.'}, status=403)
+            repository = get_reconnect_repository(
+                request, request.session.get('drive_reconnect_repository_id'),
+            )
+        state = request.session.get('oauth_state')
+        if not state or request.GET.get('state') != state:
+            return JsonResponse({'error': 'Invalid Google Drive authorization state. Please connect again.'}, status=400)
+        if reconnect_user_id is not None and request.GET.get('error'):
+            request.session.pop('oauth_state', None)
+            request.session.pop('oauth_code_verifier', None)
+            request.session.pop('drive_reconnect_user_id', None)
+            request.session.pop('drive_reconnect_repository_id', None)
+            return redirect(f'{repository_list_url}?reconnect=cancelled')
         client_secret_path = get_client_secret_path()
         if not os.path.exists(client_secret_path):
             return JsonResponse({
@@ -224,25 +272,42 @@ class GoogleDriveCallbackView(View):
         )
        
         # CRITICAL: Pass the saved code_verifier to complete the handshake
-        flow.fetch_token(
-            authorization_response=request.build_absolute_uri(),
-            code_verifier=code_verifier
-        )
+        try:
+            flow.fetch_token(
+                authorization_response=request.build_absolute_uri(),
+                code_verifier=code_verifier
+            )
+        except Exception:
+            if reconnect_user_id is None:
+                raise
+            request.session.pop('oauth_state', None)
+            request.session.pop('oauth_code_verifier', None)
+            request.session.pop('drive_reconnect_user_id', None)
+            request.session.pop('drive_reconnect_repository_id', None)
+            return redirect(f'{repository_list_url}?reconnect=failed')
 
         credentials = flow.credentials
-        request.session['google_credentials'] = {
-            'token': credentials.token,
-            'refresh_token': credentials.refresh_token,
-            'token_uri': credentials.token_uri,
-            'client_id': credentials.client_id,
-            'client_secret': credentials.client_secret,
-            'scopes': credentials.scopes
-        }
+        if reconnect_user_id is not None and (not credentials.token or not credentials.refresh_token):
+            request.session.pop('oauth_state', None)
+            request.session.pop('oauth_code_verifier', None)
+            request.session.pop('drive_reconnect_user_id', None)
+            request.session.pop('drive_reconnect_repository_id', None)
+            return redirect(f'{repository_list_url}?reconnect=failed')
+        if reconnect_user_id is not None:
+            updated = update_repository_credentials(repository.pk, request.user.pk, credentials)
+            if not updated:
+                raise Http404('Repository credentials are no longer available.')
+        request.session['google_credentials_encrypted'] = encrypt_token(credentials.to_json())
+        request.session.pop('google_credentials', None)
 
         # Clean up the session variables since authentication is complete
         request.session.pop('oauth_state', None)
         request.session.pop('oauth_code_verifier', None)
+        request.session.pop('drive_reconnect_user_id', None)
+        request.session.pop('drive_reconnect_repository_id', None)
 
+        if reconnect_user_id is not None:
+            return redirect(f'{repository_list_url}?reconnect=success')
         if request.path.startswith('/admin/'):
             return redirect(ENDPOINTS.DRIVE_CONNECTED_URL)
         return redirect(ENDPOINTS.NON_ADMIN_DRIVE_UPLOAD_URL)
@@ -449,6 +514,10 @@ def roll_up_repository_indexing_failures(repository_id):
         if repository.status not in (CONSTANTS.COMPLETED, CONSTANTS.PARTIAL):
             return repository.status
 
+        # Once syncing starts, file failures belong to sync runs, not the import.
+        if repository.syncs.exists():
+            return repository.status
+
         files = Media.objects.filter(repository_id=repository_id)
         failed_count = files.filter(status=CONSTANTS.MEDIA_STATUS_FAILED).count()
         if not failed_count:
@@ -588,10 +657,10 @@ def download_drive_file(service, file_id):
 
     mime_type = metadata["mimeType"]
 
-    if mime_type in GOOGLE_EXPORT_MIME_TYPES:
+    if mime_type in CONSTANTS.GOOGLE_EXPORT_MIME_TYPES:
         request = service.files().export_media(
             fileId=file_id,
-            mimeType=GOOGLE_EXPORT_MIME_TYPES[mime_type]
+            mimeType=CONSTANTS.GOOGLE_EXPORT_MIME_TYPES[mime_type]
         )
     else:
         request = service.files().get_media(
@@ -610,7 +679,8 @@ def download_drive_file(service, file_id):
 
 class GoogleDriveFileImportView(View):
     def post(self, request):
-        service = get_drive_service(request)
+        credentials = get_drive_credentials(request)
+        service = build('drive', 'v3', credentials=credentials) if credentials else None
         if not service:
             return JsonResponse({'success': False, 'error': 'Google Drive is not connected'}, status=401)
 
@@ -703,29 +773,36 @@ class GoogleDriveFileImportView(View):
                 status=400
             )
 
-        repository = upsert_repository_from_drive_import(
-            folder_url=folder_url,
-            folder_meta=folder_meta,
-            company=company,
-            repository_id=None,
-            status='IN-PROGRESS',
-            total_resources=0,
-            created_by=request_profile,
-            updated_by=request_profile,
-        )
+        with transaction.atomic():
+            repository = upsert_repository_from_drive_import(
+                folder_url=folder_url,
+                folder_meta=folder_meta,
+                company=company,
+                repository_id=None,
+                status='IN-PROGRESS',
+                total_resources=0,
+                created_by=request_profile,
+                updated_by=request_profile,
+            )
+            if repository is None:
+                raise ValueError('Cannot store credentials without a repository.')
+            save_repository_credentials(
+                repository, credentials,
+                user_id=request.user.pk if request.user.is_authenticated else None,
+            )
 
         session_id = str(uuid.uuid4())
         from chatbot.celery_tasks.knowledge_service.google_drive_tasks import process_google_drive_import
 
         task = process_google_drive_import.delay(
             session_id=session_id,
-            credentials_data=request.session.get('google_credentials', {}),
             folder_url=folder_url,
             folder_id=folder_id,
             company_id=company.id if company else None,
             company_bot_id=company_bot.id if company_bot else None,
             profile_id=request_profile.id if request_profile else None,
             repository_id=str(repository.id) if repository else None,
+            user_id=request.user.pk if request.user.is_authenticated else None,
         )
 
         return JsonResponse({
@@ -752,7 +829,7 @@ class GoogleDriveFileDownloadView(View):
         original_mime = metadata.get('mimeType', '')
         
         # Check if we exported it as a different format (e.g., GSheet to CSV)
-        actual_mime = GOOGLE_EXPORT_MIME_TYPES.get(original_mime, original_mime)
+        actual_mime = CONSTANTS.GOOGLE_EXPORT_MIME_TYPES.get(original_mime, original_mime)
         
         # If the file lacks an extension (common for Google Docs), generate the correct one
         if '.' not in original_name:

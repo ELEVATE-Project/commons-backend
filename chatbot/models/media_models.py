@@ -105,7 +105,7 @@ class Media(models.Model):
             try:
                 result = delete_from_vector_db(self.id)
                 status_code = result if isinstance(result, int) else 200
-                if status_code != 200:
+                if not (200 <= status_code < 300 or status_code == 404):
                     raise Exception(f"Vector DB deletion failed with status {status_code}")
 
                 print(f"Vector DB deletion status for media_id {self.id}: {status_code}")

@@ -206,7 +206,7 @@ class RepositoryListView(generics.ListAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        queryset = Repository.objects.all().order_by('-updated_at', 'id')
+        queryset = Repository.objects.all().order_by('-created_at', 'id')
 
         if getattr(user, "is_superuser", False):
             return queryset
@@ -284,6 +284,60 @@ class RepositoryListView(generics.ListAPIView):
                 "count" : total_count
             }
         })
+
+
+class RepositorySyncView(RepositoryListView):
+    """Queue and inspect syncs using the same access scope as repository listing."""
+    http_method_names = ['get', 'post', 'head', 'options']
+
+    def get(self, request, *args, **kwargs):
+        from chatbot.serializer.repository_serializer import RepositorySyncSerializer
+        repository = self.get_object()
+        run = repository.syncs.order_by('-created_at').first()
+        return Response({'result': RepositorySyncSerializer(run).data if run else None})
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.shortcuts import get_object_or_404
+        from django.utils import timezone
+        from chatbot.models.repository_models import RepositorySync
+        from chatbot.serializer.repository_serializer import RepositorySyncSerializer
+        from chatbot.celery_tasks.knowledge_service.repository_sync_tasks import sync_google_drive_repository
+        from chatbot.utils.repository_tokens import (
+            validate_repository_sync_access, RepositoryAuthenticationRequired,
+        )
+        from requests.exceptions import RequestException
+        from google.auth.exceptions import RefreshError, TransportError
+
+        with transaction.atomic():
+            repository = get_object_or_404(self.get_queryset().select_for_update(), pk=kwargs['pk'])
+            self.check_object_permissions(request, repository)
+            if repository.provider_type != CONSTANTS.GOOGLE_DRIVE:
+                return Response({'error': 'Only Google Drive sync is supported.'}, status=400)
+            if repository.status.upper() in CONSTANTS.REPOSITORY_BUSY_STATUSES or repository.syncs.filter(status__in=CONSTANTS.REPOSITORY_SYNC_ACTIVE_STATUSES).exists():
+                return Response({'error': 'This repository already has an import or sync in progress.'}, status=409)
+            try:
+                validate_repository_sync_access(repository.pk, user_id=request.user.pk)
+            except RepositoryAuthenticationRequired:
+                return Response({'error': CONSTANTS.GOOGLE_DRIVE_REAUTH_MESSAGE, 'error_code': CONSTANTS.GOOGLE_DRIVE_REAUTH_REQUIRED}, status=400)
+            except (RequestException, RefreshError, TransportError):
+                return Response({'error': 'Unable to verify Google Drive access. Please try again.'}, status=503)
+            run = RepositorySync.objects.create(repository=repository, sync_type=CONSTANTS.REPOSITORY_SYNC_MANUAL, status=CONSTANTS.REPOSITORY_SYNC_QUEUED)
+        # Publish only after the run is committed and visible to workers.
+        try:
+            sync_google_drive_repository.delay(str(run.pk), user_id=request.user.pk)
+        except Exception:
+            now = timezone.now()
+            RepositorySync.objects.filter(pk=run.pk, status=CONSTANTS.REPOSITORY_SYNC_QUEUED).update(
+                status=CONSTANTS.FAILED, end_time=now, total_failures=1,
+                error_message='Unable to queue sync. Please retry.',
+            )
+            Repository.objects.filter(pk=repository.pk).update(
+                last_failed_sync=now,
+                last_error_message='Unable to queue sync. Please retry.', updated_at=now,
+            )
+            return Response({'error': 'Unable to queue sync. Please retry.'}, status=503)
+        return Response({'message': 'Repository sync queued.', 'result': RepositorySyncSerializer(run).data}, status=202)
 
 
 class RepositoryDetailView(RepositoryListView):

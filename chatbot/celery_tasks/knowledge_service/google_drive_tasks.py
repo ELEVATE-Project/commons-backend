@@ -117,13 +117,14 @@ def _format_item_for_save(item, organization_slug):
 def process_google_drive_import(
     *,
     session_id,
-    credentials_data,
+    credentials_data=None,
     folder_url,
     folder_id,
     company_id=None,
     company_bot_id=None,
     profile_id=None,
     repository_id=None,
+    user_id=None,
 ):
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
@@ -149,7 +150,14 @@ def process_google_drive_import(
     })
 
     try:
-        credentials = Credentials(**credentials_data)
+        if credentials_data:
+            # Allow jobs queued before token-table storage was deployed to finish.
+            credentials = Credentials(**credentials_data)
+        elif repository_id:
+            from chatbot.utils.repository_tokens import load_repository_credentials
+            credentials = load_repository_credentials(repository_id, user_id=user_id)
+        else:
+            raise ValueError('Google Drive credentials are unavailable.')
         service = build('drive', 'v3', credentials=credentials)
     except Exception as exc:
         message = f'Failed to initialize Google Drive client: {exc}'
@@ -280,130 +288,13 @@ def process_google_drive_import(
     processed_results = []
 
     for i, file_info in enumerate(all_files):
-        file_id = file_info['id']
-        original_name = file_info['name']
-        file_url = f"{CONSTANTS.HTTPS_PROTOCOL}{CONSTANTS.GOOGLE_DRIVE_HOSTNAME}/file/d/{file_id}/view?usp=sharing"
-
-        # Skip clearly unsupported files before downloading them. Extensionless
-        # files (e.g. native Google Docs) pass here and are re-checked after the
-        # export MIME type is known below.
-        if '.' in original_name:
-            prelim_ext = original_name.rsplit('.', 1)[-1].lower()
-            if not FileTypeChoices.is_valid_extension(prelim_ext):
-                print(
-                    f"[DriveImport] Ignoring unsupported file '{original_name}' "
-                    f"(extension: '{prelim_ext}')"
-                )
-                continue
-
-        try:
-            metadata, content = download_drive_file(service, file_id)
-            file_url = metadata.get('webViewLink') or file_url
-            original_mime_type = metadata.get('mimeType', '')
-            exported_mime_type = {
-                'application/vnd.google-apps.document': 'application/pdf',
-                'application/vnd.google-apps.spreadsheet': 'text/csv',
-                'application/vnd.google-apps.presentation': 'application/pdf',
-            }.get(original_mime_type, original_mime_type)
-            if '.' in original_name:
-                extension = original_name.rsplit('.', 1)[-1].lower()
-            else:
-                # No extension (e.g. native Google Docs/Sheets/Slides that were
-                # exported). Derive the extension from the exported MIME type.
-                mime_to_ext = {
-                    str(mime): ext.lstrip('.')
-                    for mime, ext in FileTypeChoices.get_extension_mapping().items()
-                }
-                extension = mime_to_ext.get(exported_mime_type, '')
-
-            # Only allow the supported document types. Any other file is ignored
-            # entirely — do not process, cache, or persist it.
-            if not FileTypeChoices.is_valid_extension(extension):
-                print(
-                    f"[DriveImport] Ignoring unsupported file '{original_name}' "
-                    f"(extension: '{extension or 'none'}')"
-                )
-                continue
-
-            # Ensure the filename carries the resolved extension.
-            if '.' not in original_name:
-                original_name = f"{original_name}.{extension}"
-
-            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{extension}") as tmp:
-                tmp.write(content)
-                tmp_path = tmp.name
-
-            file_index = int(time.time() * 1000000) + i
-            file_key = CacheManager.cache_file_content(
-                content=content,
-                name=original_name,
-                size=len(content),
-                session_id=session_id,
-                file_index=file_index,
-            )
-
-            master_tags = TagProcessor.get_master_tags(
-                company=company,
-                other_params=company_bot.other_params if company_bot else None,
-            )
-            other_data = {
-                'master_tag': master_tags,
-                'original_filename': original_name,
-            }
-
-            actual_media_type = FileTypeChoices.get_mime_from_extension(extension) or FileTypeChoices.TXT.value
-            base_name = original_name.rsplit('.', 1)[0] if '.' in original_name else original_name
-            item = {
-                'filename': original_name,
-                'file_index': file_index,
-                'name': base_name,
-                'media_type': actual_media_type,
-                'description': f'Extracted from {original_name}',
-                'priority': 'P1',
-                'tags': [],
-                'manual_tags': [],
-                'auto_tags': [],
-                'key_values': [],
-                'subdocument': [],
-                'images': [],
-                'failed_links': [],
-                'organization': company.name if company else '',
-                'organization_slug': company.slug if company else '',
-                'organization_id': company.id if company else None,
-                'source_url': file_url,
-                'source_provider': CONSTANTS.GOOGLE_DRIVE,
-                'repository_id': repository_id,
-                'source_folder_url': folder_url,
-                'source_file_id': file_id,
-                'file_key': file_key,
-                'status': 'success',
-                'session_id': session_id,
-            }
-
-            ai_result = get_auto_extracted_data(
-                file_path=tmp_path,
-                company_bot_id=company_bot.id,
-                file_extension=extension,
-                other_data=other_data,
-            )
-            item = _merge_extraction_result(item, ai_result)
-
-            result = save_view.save_single_item_with_vector_db_wait_safe(
-                item_data=_format_item_for_save(item, company.slug if company else ''),
-                company_bot_id=company_bot.id,
-                user_profile=user_profile,
-                session_id=session_id,
-                bypass_similarity=False,
-            )
+        result = process_drive_file(
+            file_info=file_info, service=service, company=company, company_bot=company_bot,
+            user_profile=user_profile, repository_id=repository_id, folder_url=folder_url,
+            session_id=session_id, save_view=save_view, i=i,
+        )
+        if not result.get('skipped'):
             processed_results.append(result)
-        except Exception as exc:
-            processed_results.append({
-                'success': False,
-                'filename': original_name,
-                'message': str(exc),
-                'file_index': i,
-                'session_id': session_id,
-            })
 
     success_count = sum(1 for result in processed_results if result.get('success'))
     failed_count = len(processed_results) - success_count
@@ -452,3 +343,141 @@ def process_google_drive_import(
         'successful': success_count,
         'failed': failed_count,
     }
+
+
+def process_drive_file(*, file_info, service, company, company_bot, user_profile,
+                       repository_id, folder_url, session_id, save_view, i=0,
+                       existing_media_id=None):
+    """Use the same download, AI extraction, and persistence flow for import and sync."""
+    from chatbot.views.Media.google_drive_integration import download_drive_file
+
+    file_id = file_info['id']
+    original_name = file_info['name']
+    file_url = f"{CONSTANTS.HTTPS_PROTOCOL}{CONSTANTS.GOOGLE_DRIVE_HOSTNAME}/file/d/{file_id}/view?usp=sharing"
+
+    # Skip clearly unsupported files before downloading them. Extensionless
+    # files (e.g. native Google Docs) pass here and are re-checked after the
+    # export MIME type is known below.
+    if '.' in original_name:
+        prelim_ext = original_name.rsplit('.', 1)[-1].lower()
+        if not FileTypeChoices.is_valid_extension(prelim_ext):
+            print(
+                f"[DriveImport] Ignoring unsupported file '{original_name}' "
+                f"(extension: '{prelim_ext}')"
+            )
+            return {'success': True, 'skipped': True}
+
+    tmp_path = None
+    try:
+        metadata, content = download_drive_file(service, file_id)
+        file_url = metadata.get('webViewLink') or file_url
+        original_mime_type = metadata.get('mimeType', '')
+        exported_mime_type = CONSTANTS.GOOGLE_EXPORT_MIME_TYPES.get(original_mime_type, original_mime_type)
+        if '.' in original_name:
+            extension = original_name.rsplit('.', 1)[-1].lower()
+        else:
+            # No extension (e.g. native Google Docs/Sheets/Slides that were
+            # exported). Derive the extension from the exported MIME type.
+            mime_to_ext = {
+                str(mime): ext.lstrip('.')
+                for mime, ext in FileTypeChoices.get_extension_mapping().items()
+            }
+            extension = mime_to_ext.get(exported_mime_type, '')
+
+        # Only allow the supported document types. Any other file is ignored
+        # entirely — do not process, cache, or persist it.
+        if not FileTypeChoices.is_valid_extension(extension):
+            print(
+                f"[DriveImport] Ignoring unsupported file '{original_name}' "
+                f"(extension: '{extension or 'none'}')"
+            )
+            return {'success': True, 'skipped': True}
+
+        # Ensure the filename carries the resolved extension.
+        if '.' not in original_name:
+            original_name = f"{original_name}.{extension}"
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=f".{extension}") as tmp:
+            tmp.write(content)
+            tmp_path = tmp.name
+
+        file_index = int(time.time() * 1000000) + i
+        file_key = CacheManager.cache_file_content(
+            content=content,
+            name=original_name,
+            size=len(content),
+            session_id=session_id,
+            file_index=file_index,
+        )
+
+        master_tags = TagProcessor.get_master_tags(
+            company=company,
+            other_params=company_bot.other_params if company_bot else None,
+        )
+        other_data = {
+            'master_tag': master_tags,
+            'original_filename': original_name,
+        }
+
+        actual_media_type = FileTypeChoices.get_mime_from_extension(extension) or FileTypeChoices.TXT.value
+        base_name = original_name.rsplit('.', 1)[0] if '.' in original_name else original_name
+        item = {
+            'filename': original_name,
+            'file_index': file_index,
+            'name': base_name,
+            'media_type': actual_media_type,
+            'description': f'Extracted from {original_name}',
+            'priority': 'P1',
+            'tags': [],
+            'manual_tags': [],
+            'auto_tags': [],
+            'key_values': [],
+            'subdocument': [],
+            'images': [],
+            'failed_links': [],
+            'organization': company.name if company else '',
+            'organization_slug': company.slug if company else '',
+            'organization_id': company.id if company else None,
+            'source_url': file_url,
+            'source_provider': CONSTANTS.GOOGLE_DRIVE,
+            'repository_id': repository_id,
+            'source_folder_url': folder_url,
+            'source_file_id': file_id,
+            'file_key': file_key,
+            'status': 'success',
+            'session_id': session_id,
+        }
+
+        ai_result = get_auto_extracted_data(
+            file_path=tmp_path,
+            company_bot_id=company_bot.id,
+            file_extension=extension,
+            other_data=other_data,
+        )
+        if not isinstance(ai_result, dict) or not ai_result or ai_result.get('error') or ai_result.get('success') is False:
+            raise ValueError('AI extraction failed; the file was not saved.')
+        item = _merge_extraction_result(item, ai_result)
+
+        result = save_view.save_single_item_with_vector_db_wait_safe(
+            item_data=_format_item_for_save(item, company.slug if company else ''),
+            company_bot_id=company_bot.id,
+            user_profile=user_profile,
+            session_id=session_id,
+            bypass_similarity=existing_media_id is not None,
+            existing_media_id=existing_media_id,
+        )
+        return result
+    except Exception as exc:
+        from chatbot.utils.repository_tokens import is_repository_auth_error
+        auth_failed = is_repository_auth_error(exc) or getattr(getattr(exc, 'resp', None), 'status', None) == 401
+        return {
+            'error_code': CONSTANTS.GOOGLE_DRIVE_REAUTH_REQUIRED if auth_failed else None,
+            'success': False,
+            'filename': original_name,
+            'message': CONSTANTS.GOOGLE_DRIVE_REAUTH_MESSAGE if auth_failed else str(exc),
+            'file_index': i,
+            'session_id': session_id,
+        }
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
