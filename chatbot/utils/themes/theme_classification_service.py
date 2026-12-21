@@ -318,7 +318,7 @@ class MediaThemeClassificationService:
         ) as match_span:
             classification = ThemeClassifier(
                 company_bot, themes, fallback, invoke=self.invoke, candidates=candidates, settings=settings
-            ).classify(document, log_prefix=self.log_prefix)
+            ).classify(document, log_prefix=self.log_prefix, media_id=self.media.id)
             if match_span:
                 match_span.update(output={
                     'primary_theme': classification.primary.code,
@@ -413,6 +413,7 @@ class MediaThemeClassificationService:
             generated = generator.generate(
                 document, classification.primary, classification.matched_secondary,
                 [candidate.name for candidate in candidates], needed, log_prefix=self.log_prefix,
+                media_id=self.media.id,
             )
             if gen_span:
                 gen_span.update(output={'generated_count': len(generated)})

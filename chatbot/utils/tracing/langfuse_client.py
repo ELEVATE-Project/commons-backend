@@ -35,7 +35,7 @@ def _trace_name_list():
 def _decide_for_name(name):
     """Whether `name` should trace, per LANGFUSE_TRACE_MODE / LANGFUSE_TRACE_NAMES."""
     mode = os.getenv('LANGFUSE_TRACE_MODE', 'all').strip().lower()
-    if mode == 'none':
+    if mode in ('none', 'off'):
         return False
     if mode == 'include':
         return name in _trace_name_list()

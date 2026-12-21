@@ -113,6 +113,7 @@ def extract_tags_from_document_file(file, company_bot, file_extension, other_dat
                         'pages_with_ocr': extraction_stats.get('pages_with_ocr'),
                         'ocr_page_numbers': extraction_stats.get('ocr_page_numbers'),
                         'extraction_time_ms': round(extraction_time_ms, 1),
+                        'file_size_bytes': file_size,
                         'company_id': company_id,
                         'company_bot_id': company_bot_id,
                     },

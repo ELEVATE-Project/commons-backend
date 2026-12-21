@@ -404,7 +404,8 @@ class BedrockToolCaller:
         }
 
     def request(self, context: Dict[str, Any], log_prefix: str, attempt: int,
-                tools: Optional[Dict[str, Any]] = None, generation_name: str = 'theme.request') -> Any:
+                tools: Optional[Dict[str, Any]] = None, generation_name: str = 'theme.request',
+                media_id: Optional[int] = None) -> Any:
         system_prompt = [{'text': self.company_bot.context}]
         try:
             messages = [{'role': 'user', 'content': [
@@ -425,6 +426,7 @@ class BedrockToolCaller:
             metadata={
                 'company_id': getattr(self.company_bot, 'company_id', None),
                 'company_bot_id': getattr(self.company_bot, 'id', None),
+                'media_id': media_id,
                 'attempt': attempt,
             },
         ) as generation:
@@ -460,6 +462,7 @@ class BedrockToolCaller:
                         'latency_ms': round((time.monotonic() - started_at) * 1000, 1),
                         'company_id': getattr(self.company_bot, 'company_id', None),
                         'company_bot_id': getattr(self.company_bot, 'id', None),
+                        'media_id': media_id,
                         'attempt': attempt,
                     },
                 )
@@ -484,7 +487,8 @@ class ThemeClassifier(BedrockToolCaller):
         )
         self.tools = set_array_limit(self.tools, MATCHED_SECONDARY_FIELD, self.settings.count)
 
-    def classify(self, document: DocumentMetadata, log_prefix: str = '[ThemeClassifier]') -> ThemeClassification:
+    def classify(self, document: DocumentMetadata, log_prefix: str = '[ThemeClassifier]',
+                 media_id: Optional[int] = None) -> ThemeClassification:
         best_primary: Optional[ClassifiedTheme] = None
         best_matches = SectionResult()
         feedback: List[str] = []
@@ -495,7 +499,7 @@ class ThemeClassifier(BedrockToolCaller):
             started_at = time.monotonic()
             payload = self.request(
                 self._prompt_context(document, feedback), log_prefix, attempt,
-                generation_name='theme_classify.request',
+                generation_name='theme_classify.request', media_id=media_id,
             )
             if isinstance(payload, dict):
                 primary, primary_errors = self.rules.validate_primary(payload.get('primary_theme'))
@@ -582,7 +586,7 @@ class SecondaryThemeGenerator(BedrockToolCaller):
 
     def generate(self, document: DocumentMetadata, primary: ClassifiedTheme, matched: Sequence[ClassifiedTheme],
                  existing_names: Sequence[str], needed: int,
-                 log_prefix: str = '[ThemeClassifier]') -> List[ClassifiedTheme]:
+                 log_prefix: str = '[ThemeClassifier]', media_id: Optional[int] = None) -> List[ClassifiedTheme]:
         if needed <= 0:
             return []
 
@@ -603,7 +607,7 @@ class SecondaryThemeGenerator(BedrockToolCaller):
             }
             payload = self.request(
                 context, log_prefix, attempt, tools=tools,
-                generation_name='theme_generate.request',
+                generation_name='theme_generate.request', media_id=media_id,
             )
             if isinstance(payload, dict):
                 result = self.rules.validate_new_secondary(payload.get(NEW_SECONDARY_FIELD), needed, blocked_names)
