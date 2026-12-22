@@ -63,6 +63,7 @@
         priorities: {{ priorities|safe }},
         defaultBotId: {{ default_bot_id|default:"null" }},
         botProfileId: 1,
+        maxUploadFileSizeMb: {{ max_upload_file_size_mb }},
         urls: {
             mediaChangeList: "{% url 'admin:chatbot_media_changelist' %}",
             batchExtract: "{% url 'admin:chatbot_media_batch_extract' %}",

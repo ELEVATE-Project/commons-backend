@@ -16,7 +16,7 @@ DEFAULT_MAIN_DOC_MAX_CHARS = 3000
 DEFAULT_SUBDOC_MAX_CHARS = 500
 DEFAULT_EXCEL_MAX_ROWS = 50
 DEFAULT_EXCEL_MAX_COLS = 20
-DEFAULT_MAX_FILE_SIZE_MB = 50
+MAX_UPLOAD_FILE_SIZE_MB = int(os.getenv('MAX_UPLOAD_FILE_SIZE_MB') or 100)
 
 # URL patterns for document extraction
 GOOGLE_DOC_PATTERNS = [
@@ -81,7 +81,7 @@ def parse_extractor_config(company_bot) -> Dict[str, Any]:
         'subdoc_max_chars': DEFAULT_SUBDOC_MAX_CHARS,
         'excel_max_rows': DEFAULT_EXCEL_MAX_ROWS,
         'excel_max_cols': DEFAULT_EXCEL_MAX_COLS,
-        'max_file_size_mb': DEFAULT_MAX_FILE_SIZE_MB,
+        'max_file_size_mb': MAX_UPLOAD_FILE_SIZE_MB,
     }
 
     if company_bot and hasattr(company_bot, 'other_params') and company_bot.other_params:
@@ -104,7 +104,7 @@ def parse_extractor_config(company_bot) -> Dict[str, Any]:
                     'subdoc_max_chars': other_params.get('subdoc_max_chars', DEFAULT_SUBDOC_MAX_CHARS),
                     'excel_max_rows': other_params.get('excel_max_rows', DEFAULT_EXCEL_MAX_ROWS),
                     'excel_max_cols': other_params.get('excel_max_cols', DEFAULT_EXCEL_MAX_COLS),
-                    'max_file_size_mb': other_params.get('max_file_size_mb', DEFAULT_MAX_FILE_SIZE_MB),
+                    # Still it holds the MAX_UPLOAD_FILE_SIZE_MB from .env
                 })
         except Exception as e:
             logger.error(f"Error parsing other_params: {e}")

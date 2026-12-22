@@ -6,6 +6,7 @@ from chatbot.models.media_models import PriorityChoices
 import json
 from chatbot.constants.constants import THEME_MAPPING_POLL_MS, THEME_MAPPING_TIMEOUT_MS
 from chatbot.utils.company_utils import get_companies_for_display, get_user_company
+from chatbot.utils.knowledge_service.base.extraction_config import MAX_UPLOAD_FILE_SIZE_MB
 from chatbot.views.Media.admin_context import add_media_admin_context
 
 
@@ -18,6 +19,7 @@ class BatchMediaUploadView(TemplateView):
         add_media_admin_context(context, self.request, 'Batch Upload')
         context['media_types'] = FileTypeChoices.choices
         context['priorities'] = PriorityChoices.choices
+        context['max_upload_file_size_mb'] = MAX_UPLOAD_FILE_SIZE_MB
 
         extension_mapping = FileTypeChoices.get_extension_mapping()
         context['file_types'] = [
