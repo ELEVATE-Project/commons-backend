@@ -8,6 +8,7 @@ import tempfile
 import uuid
 from chatbot.celery_tasks.knowledge_service.tag_tasks import get_auto_extracted_data
 from chatbot.utils.knowledge_service.auto_tag_utils import TagProcessor
+from chatbot.utils.knowledge_service.base.extraction_config import MAX_UPLOAD_FILE_SIZE_MB
 from chatbot.utils.knowledge_service.cache_manager import CacheManager
 
 
@@ -141,23 +142,12 @@ class BatchMediaExtractView(View):
         if file_extension and not FileTypeChoices.is_valid_extension(file_extension):
             raise ValueError(f"Unsupported file format: .{file_extension}")
 
-        max_file_size_mb = 50
-        if company_bot and hasattr(company_bot, 'other_params') and company_bot.other_params:
-            try:
-                other_params = json.loads(company_bot.other_params) if isinstance(
-                    company_bot.other_params, str
-                ) else company_bot.other_params
-                max_file_size_mb = other_params.get('max_file_size_mb', 50)
-            except:
-                pass
-
-        max_file_size_bytes = max_file_size_mb * 1024 * 1024
+        max_file_size_bytes = MAX_UPLOAD_FILE_SIZE_MB * 1024 * 1024
 
         if file.size > max_file_size_bytes:
             file_size_mb = file.size / (1024 * 1024)
             raise ValueError(
-                f"File size ({file_size_mb:.2f} MB) exceeds the maximum allowed size of {max_file_size_mb} MB. "
-                f"Please reduce the file size.")
+                f"File size ({file_size_mb:.2f} MB) exceeds the {MAX_UPLOAD_FILE_SIZE_MB} MB limit")
 
         # Save file temporarily
         with tempfile.NamedTemporaryFile(delete=False, suffix=f".{file_extension}") as tmp:

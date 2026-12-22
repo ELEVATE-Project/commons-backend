@@ -1,7 +1,9 @@
 from django import forms
 from django.contrib import admin
+from django.core.files.uploadedfile import UploadedFile
 from chatbot.models.media_models import Media, Tag
 from chatbot.models import TagSourceChoices, TagChoices
+from chatbot.utils.knowledge_service.base.extraction_config import MAX_UPLOAD_FILE_SIZE_MB
 
 BOT_PROFILE_ID = 1
 
@@ -30,6 +32,20 @@ class MediaAdminForm(forms.ModelForm):
         if 'primary_theme' in self.fields:
             widget = self.fields['primary_theme'].widget
             widget.can_add_related = widget.can_change_related = widget.can_delete_related = False
+
+        # Browser check, as soon as a file is selected; clean_file checks again on save
+        if 'file' in self.fields:
+            self.fields['file'].widget.attrs['onchange'] = (
+                "document.getElementById('file-size-error')?.remove();"
+                " const sizeMb = this.files.length ? this.files[0].size / (1024 * 1024) : 0;"
+                f" if (sizeMb > {MAX_UPLOAD_FILE_SIZE_MB}) {{"
+                " document.getElementById('content').insertAdjacentHTML('afterbegin',"
+                " '<div id=\"file-size-error\" class=\"alert alert-danger alert-dismissible\">"
+                "<button type=\"button\" class=\"close\" data-dismiss=\"alert\" aria-hidden=\"true\">×</button>"
+                "<i class=\"icon fa fa-ban\"></i>"
+                f"File size (' + sizeMb.toFixed(2) + ' MB) exceeds the {MAX_UPLOAD_FILE_SIZE_MB} MB limit</div>');"
+                " this.value = ''; window.scrollTo(0, 0); }"
+            )
 
         # Manual tags: Include ALL manual tags from ALL organizations
         self.fields['manual_tags'].queryset = Tag.objects.filter(
@@ -66,6 +82,15 @@ class MediaAdminForm(forms.ModelForm):
         else:
             # New object → hide auto_tags field
             self.fields.pop('auto_tags', None)
+
+    def clean_file(self):
+        file = self.cleaned_data.get('file')
+        # Only a newly chosen file is checked, so existing large documents can still be edited
+        if isinstance(file, UploadedFile) and file.size > MAX_UPLOAD_FILE_SIZE_MB * 1024 * 1024:
+            file_size_mb = file.size / (1024 * 1024)
+            raise forms.ValidationError(
+                f"File size ({file_size_mb:.2f} MB) exceeds the {MAX_UPLOAD_FILE_SIZE_MB} MB limit")
+        return file
 
     def save(self, commit=True):
         # Save instance first to ensure it has an ID
