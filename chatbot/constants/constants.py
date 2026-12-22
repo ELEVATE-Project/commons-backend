@@ -18,6 +18,11 @@ DRIVE_ACCESS_PUBLIC = 'public'
 DRIVE_ACCESS_PRIVATE = 'private'
 DRIVE_ACCESS_NOT_FOUND = 'not_found'
 GOOGLE_DRIVE_ANYONE_PERMISSION_TYPE = 'anyone'
+GOOGLE_DRIVE_FILE_DOWNLOAD_URL = 'https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t'
+GOOGLE_DOCS_EXPORT_URL = 'https://docs.google.com/{kind}/d/{file_id}/export?format={file_format}'
+GOOGLE_DOCS_HOSTNAME = 'docs.google.com'
+GOOGLE_DOCS_KINDS = ('document', 'spreadsheets', 'presentation')
+GOOGLE_DRIVE_DOWNLOAD_TIMEOUT_SECONDS = 300
 DEFAULT_METADATA_SEARCH_TOP_K = 20
 MIN_ANY_OF_BRANCHES = 2
 THEME_CLASSIFIER_ROUTE = '/theme_classifier'
