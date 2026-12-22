@@ -188,7 +188,7 @@ def process_google_drive_import(
         if not company_bot:
             _set_import_status(session_id, {
                 'status': CONSTANTS.FAILED,
-                'message': 'No company bot available for Google Drive import.',
+                'message': MESSAGES.NO_COMPANY_BOT_FOR_DRIVE_IMPORT_MESSAGE,
                 'session_id': session_id,
             })
             if repository_id:
@@ -199,7 +199,7 @@ def process_google_drive_import(
                     repository_id=repository_id,
                     status=CONSTANTS.FAILED,
                     total_resources=0,
-                    error_message='No company bot available for Google Drive import.',
+                    error_message=MESSAGES.NO_COMPANY_BOT_FOR_DRIVE_IMPORT_MESSAGE,
                     created_by=user_profile,
                     updated_by=user_profile,
                 )
@@ -366,6 +366,7 @@ def process_google_drive_import(
                     other_data = {
                         'master_tag': master_tags,
                         'original_filename': original_name,
+                        'repository_id': repository_id,
                     }
 
                     actual_media_type = FileTypeChoices.get_mime_from_extension(extension) or FileTypeChoices.TXT.value

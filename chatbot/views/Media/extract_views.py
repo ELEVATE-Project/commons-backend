@@ -3,7 +3,6 @@ from django.utils.decorators import method_decorator
 from django.http import JsonResponse
 from django.views import View
 from chatbot.models import Profile, FileTypeChoices, CompanyBot
-import base64
 import json
 import tempfile
 import uuid
@@ -180,14 +179,11 @@ class BatchMediaExtractView(View):
                 f"File size ({file_size_mb:.2f} MB) exceeds the maximum allowed size of {max_file_size_mb} MB. "
                 f"Please reduce the file size.")
 
-        # Save file temporarily. This path only exists in this (backend) container, so
-        # also send the raw bytes along for the Celery task below, which may run in a
-        # separate celery-worker container that can't see this tempfile.
-        file_bytes = b''.join(file.chunks())
+        # Save file temporarily
         with tempfile.NamedTemporaryFile(delete=False, suffix=f".{file_extension}") as tmp:
-            tmp.write(file_bytes)
+            for chunk in file.chunks():
+                tmp.write(chunk)
             tmp_path = tmp.name
-        file_content_b64 = base64.b64encode(file_bytes).decode('ascii')
 
         user_profile = None
         company = None
@@ -218,8 +214,7 @@ class BatchMediaExtractView(View):
             file_path=tmp_path,
             company_bot_id=company_bot.id if company_bot else None,
             file_extension=file_extension,
-            other_data=other_data,
-            file_content_b64=file_content_b64
+            other_data=other_data
         )
         base_name = file.name.rsplit('.', 1)[0] if '.' in file.name else file.name
 
