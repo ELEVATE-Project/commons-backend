@@ -9,6 +9,7 @@ from django.core.cache import cache
 from chatbot.celery_tasks.knowledge_service.tag_tasks import get_auto_extracted_data
 from chatbot.models import CompanyBot, FileTypeChoices, Profile
 from chatbot.utils.knowledge_service.auto_tag_utils import TagProcessor
+from chatbot.utils.knowledge_service.base.extraction_config import MAX_UPLOAD_FILE_SIZE_MB
 from chatbot.utils.knowledge_service.cache_manager import CacheManager
 from chatbot.utils.tracing.langfuse_client import leaf_span, stage_trace, update_trace_output
 from chatbot.views.Media.save_views import BatchMediaSaveView
@@ -314,6 +315,11 @@ def process_google_drive_import(
                 input={'file_id': file_id, 'file_name': original_name},
             ) as file_span:
                 try:
+                    # Drive gives the size before download; native Google Docs/Sheets/Slides have none
+                    file_size = int(file_info.get('size') or 0)
+                    if file_size > MAX_UPLOAD_FILE_SIZE_MB * 1024 * 1024:
+                        raise ValueError(
+                            f"File size ({file_size / (1024 * 1024):.2f} MB) exceeds the {MAX_UPLOAD_FILE_SIZE_MB} MB limit")
                     metadata, content = download_drive_file(service, file_id)
                     file_url = metadata.get('webViewLink') or file_url
                     original_mime_type = metadata.get('mimeType', '')

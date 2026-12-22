@@ -272,11 +272,16 @@ async function handleFiles(files) {
 
     const filesToUpload = [];
     const unsupportedFiles = [];
+    const rejectedMessages = [];
+    const maxSizeMb = window.BATCH_UPLOAD_CONFIG.maxUploadFileSizeMb;
 
     Array.from(files).forEach(file => {
         // Check both MIME type and file extension
         if (validTypes.includes(file.type) || (file.name && file.name.match(extensionRegex))) {
-            if (!uploadedFiles.find(f => f.name === file.name)) {
+            if (file.size > maxSizeMb * 1024 * 1024) {
+                const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+                rejectedMessages.push(`${file.name}: File size (${sizeMb} MB) exceeds the ${maxSizeMb} MB limit.`);
+            } else if (!uploadedFiles.find(f => f.name === file.name)) {
                 const fileData = {
                     file: file,
                     name: file.name,
@@ -294,15 +299,17 @@ async function handleFiles(files) {
         }
     });
 
-    // Show errors for unsupported files
+    // Show errors for unsupported and too large files
     if (unsupportedFiles.length > 0) {
         const supportedTypes = fileTypesData.map(ft => ft.label).join(', ');
         const unsupportedList = unsupportedFiles.join(', ');
-        showStatus(
+        rejectedMessages.push(
             `Unsupported file format${unsupportedFiles.length > 1 ? 's' : ''}: ${unsupportedList}. ` +
-            `Supported formats: ${supportedTypes}`,
-            'error'
+            `Supported formats: ${supportedTypes}`
         );
+    }
+    if (rejectedMessages.length > 0) {
+        showStatus(rejectedMessages.join(' '), 'error');
     }
 
     // Hide the upload area after files are selected
@@ -360,8 +367,8 @@ async function handleFiles(files) {
     if (filesToUpload.length > 0) {
         showLoading(`Uploading ${filesToUpload.length} file(s)...`);
         await processFiles(filesToUpload);
-    } else if (unsupportedFiles.length > 0 && filesToUpload.length === 0) {
-        // If all files were unsupported, show the upload area again
+    } else if (rejectedMessages.length > 0) {
+        // If all files were rejected, show the upload area again
         if (uploadedFiles.length === 0) {
             uploadArea.style.display = 'block';
             const addMoreMessage = document.getElementById('addMoreFilesMessage');
