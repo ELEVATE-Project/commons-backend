@@ -1,5 +1,6 @@
 from rest_framework import serializers
-from chatbot.models.repository_models import Repository, RepositorySync
+from chatbot.models.repository_models import Repository
+from chatbot.models.repository_sync_models import RepositorySync
 
 
 class RepositorySerializer(serializers.ModelSerializer):

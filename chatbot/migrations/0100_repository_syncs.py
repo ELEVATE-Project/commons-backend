@@ -7,7 +7,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ('chatbot', '0098_repository_tokens'),
+        ('chatbot', '0099_repository_tokens'),
     ]
 
     operations = [

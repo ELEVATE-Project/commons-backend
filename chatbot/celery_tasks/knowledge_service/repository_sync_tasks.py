@@ -4,7 +4,8 @@ from celery import shared_task
 from django.utils import timezone
 
 from chatbot.models import Company, CompanyBot, Media
-from chatbot.models.repository_models import Repository, RepositorySync
+from chatbot.models.repository_models import Repository
+from chatbot.models.repository_sync_models import RepositorySync
 from chatbot.utils.google_drive_sync import fetch_folder_snapshot, plan_sync
 from chatbot.utils.repository_deletion import delete_repository_media, media_subtree
 from chatbot.utils.repository_tokens import (
@@ -51,7 +52,7 @@ def sync_google_drive_repository(sync_id, user_id=None):
         credentials = load_repository_credentials(repository.pk, user_id=user_id)
         service = build('drive', 'v3', credentials=credentials)
         metadata = service.files().get(
-            fileId=folder_id, fields='id,mimeType,trashed', supportsAllDrives=True,
+            fileId=folder_id, fields=CONSTANTS.GOOGLE_DRIVE_FOLDER_VALIDATION_FIELDS, supportsAllDrives=True,
         ).execute()
         if metadata.get('trashed') or metadata.get('mimeType') != CONSTANTS.GOOGLE_DRIVE_FOLDER_MIME_TYPE:
             raise ValueError('Repository folder is unavailable; no files were removed.')

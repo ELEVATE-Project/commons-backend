@@ -10,13 +10,14 @@ from chatbot.models import ChatSession, BotVernacular, SessionFlowName, ChatType
 from chatbot.models.company_models import CompanyChat, CompanyBot, Flow
 from chatbot.models.profile_models import Profile
 from chatbot.models.repository_models import Repository
+from chatbot.models.repository_sync_models import RepositorySync
 from chatbot.serializer.base_serializer import ChatSessionSerializer
 from chatbot.serializer.company_serializer import (
     CompanyBotSerializer, BotVernacularSerializer, ImageConfigurationSerializer,
     FlowLanguagesSerializer, FlowConnectionInfoSerializer
 )
 from chatbot.serializer.profile_serializer import ProfileSerializer, CompanyChatSerializer
-from chatbot.serializer.repository_serializer import RepositorySerializer
+from chatbot.serializer.repository_serializer import RepositorySerializer, RepositorySyncSerializer
 from chatbot.utils.company_utils import get_user_company, get_user_profile
 import chatbot.constants.constants as CONSTANTS
 
@@ -291,7 +292,6 @@ class RepositorySyncView(RepositoryListView):
     http_method_names = ['get', 'post', 'head', 'options']
 
     def get(self, request, *args, **kwargs):
-        from chatbot.serializer.repository_serializer import RepositorySyncSerializer
         repository = self.get_object()
         run = repository.syncs.order_by('-created_at').first()
         return Response({'result': RepositorySyncSerializer(run).data if run else None})
@@ -300,11 +300,9 @@ class RepositorySyncView(RepositoryListView):
         from django.db import transaction
         from django.shortcuts import get_object_or_404
         from django.utils import timezone
-        from chatbot.models.repository_models import RepositorySync
-        from chatbot.serializer.repository_serializer import RepositorySyncSerializer
         from chatbot.celery_tasks.knowledge_service.repository_sync_tasks import sync_google_drive_repository
         from chatbot.utils.repository_tokens import (
-            validate_repository_sync_access, RepositoryAuthenticationRequired,
+            validate_repository_sync_access, RepositoryAuthenticationRequired, RepositoryAccessDenied,
         )
         from requests.exceptions import RequestException
         from google.auth.exceptions import RefreshError, TransportError
@@ -318,8 +316,10 @@ class RepositorySyncView(RepositoryListView):
                 return Response({'error': 'This repository already has an import or sync in progress.'}, status=409)
             try:
                 validate_repository_sync_access(repository.pk, user_id=request.user.pk)
-            except RepositoryAuthenticationRequired:
-                return Response({'error': CONSTANTS.GOOGLE_DRIVE_REAUTH_MESSAGE, 'error_code': CONSTANTS.GOOGLE_DRIVE_REAUTH_REQUIRED}, status=400)
+            except RepositoryAccessDenied as exc:
+                return Response({'error': str(exc), 'error_code': exc.error_code}, status=403)
+            except RepositoryAuthenticationRequired as exc:
+                return Response({'error': str(exc), 'error_code': exc.error_code}, status=400)
             except (RequestException, RefreshError, TransportError):
                 return Response({'error': 'Unable to verify Google Drive access. Please try again.'}, status=503)
             run = RepositorySync.objects.create(repository=repository, sync_type=CONSTANTS.REPOSITORY_SYNC_MANUAL, status=CONSTANTS.REPOSITORY_SYNC_QUEUED)

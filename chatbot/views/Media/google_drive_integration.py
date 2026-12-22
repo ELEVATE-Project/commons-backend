@@ -29,7 +29,6 @@ from chatbot.models import Company, CompanyBot, FileDisplayMode, FileTypeChoices
 from chatbot.models.repository_models import Repository
 from chatbot.utils.repository_tokens import (
     encrypt_token, decrypt_token, save_repository_credentials,
-    update_repository_credentials,
 )
 from chatbot.views.Media.admin_context import add_media_admin_context
 from chatbot.views.Media.extract_views import BatchMediaExtractView
@@ -140,6 +139,8 @@ class GoogleDriveIntegrationView(TemplateView):
         # Pull native collections to match your Batch Upload step1 layout requirements
         context['companies'] = get_companies_for_display(self.request.user)
         context['company_bots'] = CompanyBot.objects.all()
+        context['google_drive_connection_error_codes'] = CONSTANTS.GOOGLE_DRIVE_CONNECTION_ERROR_CODES
+        context['google_drive_reconnect_outcomes'] = CONSTANTS.GOOGLE_DRIVE_RECONNECT_OUTCOMES
         context['is_superuser'] = getattr(self.request.user, 'is_superuser', False)
 
         # Match the normal media upload flow's extraction bot.
@@ -180,7 +181,7 @@ class GoogleDriveIntegrationView(TemplateView):
 
 
 def get_reconnect_repository(request, repository_id):
-    """Use the repository listing access scope and require this user's token row."""
+    """Allow connection to repositories the signed-in user can manage."""
     from chatbot.views.drf_views import RepositoryListView
 
     try:
@@ -191,7 +192,7 @@ def get_reconnect_repository(request, repository_id):
     view.request = request
     return get_object_or_404(
         view.get_queryset(), pk=repository_id,
-        provider_type=CONSTANTS.GOOGLE_DRIVE, tokens__user_id=request.user.pk,
+        provider_type=CONSTANTS.GOOGLE_DRIVE,
     )
 
 
@@ -251,7 +252,7 @@ class GoogleDriveCallbackView(View):
             request.session.pop('oauth_code_verifier', None)
             request.session.pop('drive_reconnect_user_id', None)
             request.session.pop('drive_reconnect_repository_id', None)
-            return redirect(f'{repository_list_url}?reconnect=cancelled')
+            return redirect(f'{repository_list_url}?reconnect={CONSTANTS.GOOGLE_DRIVE_RECONNECT_CANCELLED}')
         client_secret_path = get_client_secret_path()
         if not os.path.exists(client_secret_path):
             return JsonResponse({
@@ -284,7 +285,7 @@ class GoogleDriveCallbackView(View):
             request.session.pop('oauth_code_verifier', None)
             request.session.pop('drive_reconnect_user_id', None)
             request.session.pop('drive_reconnect_repository_id', None)
-            return redirect(f'{repository_list_url}?reconnect=failed')
+            return redirect(f'{repository_list_url}?reconnect={CONSTANTS.GOOGLE_DRIVE_RECONNECT_FAILED}')
 
         credentials = flow.credentials
         if reconnect_user_id is not None and (not credentials.token or not credentials.refresh_token):
@@ -292,11 +293,36 @@ class GoogleDriveCallbackView(View):
             request.session.pop('oauth_code_verifier', None)
             request.session.pop('drive_reconnect_user_id', None)
             request.session.pop('drive_reconnect_repository_id', None)
-            return redirect(f'{repository_list_url}?reconnect=failed')
+            return redirect(f'{repository_list_url}?reconnect={CONSTANTS.GOOGLE_DRIVE_RECONNECT_FAILED}')
         if reconnect_user_id is not None:
-            updated = update_repository_credentials(repository.pk, request.user.pk, credentials)
-            if not updated:
-                raise Http404('Repository credentials are no longer available.')
+            # Verify this Google account can access the selected folder before saving.
+            connection_error = None
+            try:
+                folder_id = extract_folder_id(repository.root_link)
+                if not folder_id:
+                    raise ValueError('Invalid repository folder URL.')
+                service = build('drive', 'v3', credentials=credentials)
+                folder = service.files().get(
+                    fileId=folder_id, fields=CONSTANTS.GOOGLE_DRIVE_FOLDER_VALIDATION_FIELDS, supportsAllDrives=True,
+                ).execute()
+                if folder.get('trashed') or folder.get('mimeType') != CONSTANTS.GOOGLE_DRIVE_FOLDER_MIME_TYPE:
+                    raise ValueError('Repository folder is unavailable.')
+            except HttpError as exc:
+                connection_error = (
+                    CONSTANTS.GOOGLE_DRIVE_RECONNECT_ACCESS_DENIED
+                    if exc.resp.status in (403, 404) else CONSTANTS.GOOGLE_DRIVE_RECONNECT_FAILED
+                )
+            except ValueError:
+                connection_error = CONSTANTS.GOOGLE_DRIVE_RECONNECT_ACCESS_DENIED
+            except Exception:
+                connection_error = CONSTANTS.GOOGLE_DRIVE_RECONNECT_FAILED
+            if connection_error:
+                request.session.pop('oauth_state', None)
+                request.session.pop('oauth_code_verifier', None)
+                request.session.pop('drive_reconnect_user_id', None)
+                request.session.pop('drive_reconnect_repository_id', None)
+                return redirect(f'{repository_list_url}?reconnect={connection_error}')
+            save_repository_credentials(repository, credentials, user_id=request.user.pk)
         request.session['google_credentials_encrypted'] = encrypt_token(credentials.to_json())
         request.session.pop('google_credentials', None)
 
@@ -307,7 +333,7 @@ class GoogleDriveCallbackView(View):
         request.session.pop('drive_reconnect_repository_id', None)
 
         if reconnect_user_id is not None:
-            return redirect(f'{repository_list_url}?reconnect=success')
+            return redirect(f'{repository_list_url}?reconnect={CONSTANTS.GOOGLE_DRIVE_RECONNECT_SUCCESS}')
         if request.path.startswith('/admin/'):
             return redirect(ENDPOINTS.DRIVE_CONNECTED_URL)
         return redirect(ENDPOINTS.NON_ADMIN_DRIVE_UPLOAD_URL)
@@ -779,7 +805,7 @@ class GoogleDriveFileImportView(View):
                 folder_meta=folder_meta,
                 company=company,
                 repository_id=None,
-                status='IN-PROGRESS',
+                status=CONSTANTS.REPOSITORY_STATUS_IN_PROGRESS,
                 total_resources=0,
                 created_by=request_profile,
                 updated_by=request_profile,

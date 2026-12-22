@@ -1,7 +1,6 @@
 import uuid6
 
 from django.db import models
-from django.db.models.functions import Now
 
 
 class Repository(models.Model):
@@ -30,57 +29,6 @@ class Repository(models.Model):
             models.UniqueConstraint(
                 fields=['org_id', 'root_link'],
                 name='repositories_org_id_root_link_uniq',
-            ),
-        ]
-
-
-class RepositorySync(models.Model):
-    """Execution details and file counts for a repository sync."""
-
-    id = models.UUIDField(primary_key=True, default=uuid6.uuid7, editable=False)
-    repository = models.ForeignKey(
-        Repository, on_delete=models.CASCADE, related_name='syncs',
-    )
-    sync_type = models.CharField(max_length=20)
-    status = models.CharField(max_length=20)
-    total_files_scanned = models.IntegerField(default=0, db_default=0)
-    files_added = models.IntegerField(default=0, db_default=0)
-    files_updated = models.IntegerField(default=0, db_default=0)
-    files_deleted = models.IntegerField(default=0, db_default=0)
-    total_failures = models.IntegerField(default=0, db_default=0)
-    duration_ms = models.BigIntegerField(null=True, blank=True)
-    error_code = models.CharField(max_length=50, null=True, blank=True)
-    error_message = models.TextField(null=True, blank=True)
-    start_time = models.DateTimeField(null=True, blank=True)
-    end_time = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True, db_default=Now())
-
-    class Meta:
-        db_table = 'repository_syncs'
-
-
-class RepositoryToken(models.Model):
-    """Stored token ciphertext for a repository; callers must encrypt before saving."""
-
-    repository = models.ForeignKey(
-        Repository,
-        on_delete=models.CASCADE,
-        related_name='tokens',
-    )
-    encrypted_access_token = models.TextField()
-    encrypted_refresh_token = models.TextField(null=True, blank=True)
-    token_expiry = models.DateTimeField(null=True, blank=True)
-    user_id = models.BigIntegerField(null=True, blank=True)
-    updated_at = models.DateTimeField(auto_now=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = 'repository_tokens'
-        constraints = [
-            models.UniqueConstraint(
-                fields=['repository', 'user_id'],
-                name='repository_tokens_repo_user_uniq',
-                nulls_distinct=False,
             ),
         ]
 

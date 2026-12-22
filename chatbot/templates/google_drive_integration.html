@@ -28,7 +28,7 @@
                 <tr>
                     <th style="width:8%">Sl No</th>
                     <th style="width:32%">Repository URL</th>
-                    <th style="width:14%">Import-Status</th>
+                    <th style="width:14%">Import Status</th>
                     <th style="width:18%">Created At</th>
                     <th style="width:18%">Last Sync</th>
                     <th style="width:10%">Action</th>
@@ -61,8 +61,8 @@
 <dialog id="drive-reconnect-dialog" aria-labelledby="drive-reconnect-title" aria-describedby="drive-reconnect-description">
     <h2 id="drive-reconnect-title">Connect Google Drive</h2>
     <div class="delete-repository-body">
-        <p id="drive-reconnect-description">Your Google Drive connection has expired or is invalid. Connect again using the Google account that has access to this repository.</p>
-        <p>This updates the saved connection for repositories linked to your user. After connecting, return here and retry sync.</p>
+        <p id="drive-reconnect-description">Connect a Google account that has access to this repository’s folder to sync its files.</p>
+        <p>This saves a connection only for your user and this repository. Other users’ connections remain unchanged. After connecting, return here and retry sync.</p>
         <form method="dialog" id="drive-reconnect-form">
             <button type="submit" autofocus>Cancel</button>
             <a id="drive-reconnect-link" class="btn btn-primary" href="{{ google_drive_auth_url }}?reconnect=1">Connect Google Drive</a>
@@ -202,11 +202,16 @@
     background: #1b8f3a;
 }
 
+#sync-started-dialog button:focus,
+#repository-deleted-dialog button:focus,
+#repository-error-dialog button:focus {
+    outline: none;
+    box-shadow: none;
+}
+
 #sync-started-dialog button:focus-visible,
-#repository-deleted-dialog button:focus-visible,
-#repository-error-dialog button:focus-visible {
-    outline: 2px solid #155724;
-    outline-offset: 3px;
+#repository-deleted-dialog button:focus-visible {
+    background: #1b8f3a;
 }
 
 #delete-repository-dialog {
@@ -229,7 +234,8 @@
     background: #e74a3b;
 }
 
-#repository-error-dialog button:hover {
+#repository-error-dialog button:hover,
+#repository-error-dialog button:focus-visible {
     background: #c0392b;
 }
 
@@ -558,10 +564,14 @@
 </style>
 
 
+{{ google_drive_connection_error_codes|json_script:"google-drive-connection-error-codes" }}
+{{ google_drive_reconnect_outcomes|json_script:"google-drive-reconnect-outcomes" }}
 <script>
 let page = 1;
 const limit = 10;
 document.addEventListener('DOMContentLoaded', function () {
+    const connectionErrorCodes = JSON.parse(document.getElementById('google-drive-connection-error-codes').textContent);
+    const reconnectOutcomes = JSON.parse(document.getElementById('google-drive-reconnect-outcomes').textContent);
     const dialog = document.getElementById('delete-repository-dialog');
     const deletedDialog = document.getElementById('repository-deleted-dialog');
     const errorDialog = document.getElementById('repository-error-dialog');
@@ -618,8 +628,22 @@ document.addEventListener('DOMContentLoaded', function () {
         document.getElementById('repository-error-message').textContent = message;
         errorDialog.showModal();
     }
-    const reconnectResult = new URLSearchParams(window.location.search).get('reconnect');
-    if (['failed', 'cancelled'].includes(reconnectResult)) {
+    const reconnectUrl = new URL(window.location.href);
+    const reconnectResult = reconnectUrl.searchParams.get('reconnect');
+    if (reconnectUrl.searchParams.has('reconnect')) {
+        // Consume the OAuth result once, preserving other parameters and the hash.
+        reconnectUrl.searchParams.delete('reconnect');
+        window.history.replaceState(window.history.state, '', reconnectUrl.toString());
+    }
+    if (reconnectResult === reconnectOutcomes.accessDenied) {
+        showRepositoryError('The Google account you selected cannot access this repository’s folder, or the folder is unavailable. Ask the folder owner to grant access or connect an account that already has access, then retry sync.', 'Google Drive folder unavailable');
+    }
+    if (reconnectResult === reconnectOutcomes.success) {
+        document.getElementById('sync-started-title').textContent = 'Google Drive connected';
+        document.getElementById('sync-started-message').textContent = 'You are now connected to this repository. You can retry sync from the repository’s action menu.';
+        syncStartedDialog.showModal();
+    }
+    if ([reconnectOutcomes.failed, reconnectOutcomes.cancelled].includes(reconnectResult)) {
         showRepositoryError('Google Drive was not reconnected. Please connect again before retrying sync.', 'Unable to connect Google Drive');
     }
     cancelDelete.addEventListener('click', () => dialog.close());
@@ -709,7 +733,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             });
             const data = await readSyncResponse(response);
-            if (!response.ok && data.error_code === 'GOOGLE_DRIVE_REAUTH_REQUIRED') {
+            if (!response.ok && connectionErrorCodes.includes(data.error_code)) {
+                document.getElementById('drive-reconnect-description').textContent = data.error;
                 button.disabled = false;
                 const reconnectLink = document.getElementById('drive-reconnect-link');
                 const reconnectUrl = new URL(reconnectLink.href, window.location.origin);
@@ -721,6 +746,8 @@ document.addEventListener('DOMContentLoaded', function () {
             if (!response.ok) throw new Error(data.detail || data.error || 'Could not start sync.');
             repo.latest_sync = data.result;
             repo.sync_status = data.result?.status || 'QUEUED';
+            document.getElementById('sync-started-title').textContent = 'Sync queued';
+            document.getElementById('sync-started-message').textContent = 'Your sync request was accepted and will run in the background. Refresh your browser later to see updated repository data.';
             syncStartedDialog.showModal();
         } catch (error) {
             showRepositoryError(error.message, 'Unable to sync repository');
