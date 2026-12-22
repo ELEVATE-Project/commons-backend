@@ -19,7 +19,6 @@ from django.views.generic import TemplateView
 from django.views import View
 from django.conf import settings
 from django.utils import timezone
-from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
@@ -28,7 +27,7 @@ from googleapiclient.errors import HttpError
 from chatbot.models import Company, CompanyBot, FileDisplayMode, FileTypeChoices, KeyValue, Media, Profile
 from chatbot.models.repository_models import Repository
 from chatbot.utils.repository_tokens import (
-    encrypt_token, decrypt_token, save_repository_credentials,
+    encrypt_token, decrypt_token, save_repository_credentials, credentials_from_refresh_token,
 )
 from chatbot.views.Media.admin_context import add_media_admin_context
 from chatbot.views.Media.extract_views import BatchMediaExtractView
@@ -64,14 +63,17 @@ def get_redirect_uri(request):
 
 
 def get_drive_credentials(request):
-    encrypted = request.session.get('google_credentials_encrypted')
-    if encrypted:
-        return Credentials.from_authorized_user_info(json.loads(decrypt_token(encrypted)))
-    # Compatibility for sessions created before encrypted storage was introduced.
-    credentials_data = request.session.get('google_credentials')
-    if not credentials_data:
+    # Discard legacy session payloads containing access tokens; reconnect is required.
+    request.session.pop('google_credentials_encrypted', None)
+    request.session.pop('google_credentials', None)
+    encrypted = request.session.get('google_refresh_token_encrypted')
+    if not encrypted:
         return None
-    return Credentials(**credentials_data)
+    refresh_token = decrypt_token(encrypted)
+    credentials = credentials_from_refresh_token(refresh_token)
+    if credentials.refresh_token != refresh_token:
+        request.session['google_refresh_token_encrypted'] = encrypt_token(credentials.refresh_token)
+    return credentials
 
 
 def get_drive_service(request):
@@ -288,11 +290,13 @@ class GoogleDriveCallbackView(View):
             return redirect(f'{repository_list_url}?reconnect={CONSTANTS.GOOGLE_DRIVE_RECONNECT_FAILED}')
 
         credentials = flow.credentials
-        if reconnect_user_id is not None and (not credentials.token or not credentials.refresh_token):
+        if not credentials.refresh_token:
             request.session.pop('oauth_state', None)
             request.session.pop('oauth_code_verifier', None)
             request.session.pop('drive_reconnect_user_id', None)
             request.session.pop('drive_reconnect_repository_id', None)
+            if reconnect_user_id is None:
+                return JsonResponse({'error': CONSTANTS.GOOGLE_DRIVE_REAUTH_MESSAGE}, status=400)
             return redirect(f'{repository_list_url}?reconnect={CONSTANTS.GOOGLE_DRIVE_RECONNECT_FAILED}')
         if reconnect_user_id is not None:
             # Verify this Google account can access the selected folder before saving.
@@ -323,7 +327,8 @@ class GoogleDriveCallbackView(View):
                 request.session.pop('drive_reconnect_repository_id', None)
                 return redirect(f'{repository_list_url}?reconnect={connection_error}')
             save_repository_credentials(repository, credentials, user_id=request.user.pk)
-        request.session['google_credentials_encrypted'] = encrypt_token(credentials.to_json())
+        request.session['google_refresh_token_encrypted'] = encrypt_token(credentials.refresh_token)
+        request.session.pop('google_credentials_encrypted', None)
         request.session.pop('google_credentials', None)
 
         # Clean up the session variables since authentication is complete

@@ -1,9 +1,8 @@
-"""Encryption and persistence for repository OAuth credentials."""
+"""Persist encrypted refresh tokens; keep OAuth access tokens in memory only."""
 import json
 import os
 
 import requests
-from datetime import timezone as datetime_timezone
 
 from cryptography.fernet import Fernet, InvalidToken
 from django.core.exceptions import ImproperlyConfigured
@@ -62,30 +61,10 @@ def decrypt_token(value):
 
 
 def _credential_defaults(credentials):
-    if not credentials.token:
-        raise ValueError('An access token is required.')
-    expiry = credentials.expiry
-    if expiry and timezone.is_naive(expiry):
-        expiry = timezone.make_aware(expiry, datetime_timezone.utc)
-    # Do not retain an old refresh token: reconnect may use another Google account.
-    return {
-        'encrypted_access_token': encrypt_token(credentials.token),
-        'encrypted_refresh_token': (
-            encrypt_token(credentials.refresh_token) if credentials.refresh_token else None
-        ),
-        'token_expiry': expiry,
-    }
-
-
-def update_repository_credentials(repository_id, user_id, credentials):
-    """Update only the existing credentials for this repository and signed-in user."""
-    from chatbot.models.repository_token_models import RepositoryToken
-
-    if user_id is None:
-        return 0
-    return RepositoryToken.objects.filter(repository_id=repository_id, user_id=user_id).update(
-        **_credential_defaults(credentials), updated_at=timezone.now(),
-    )
+    # Reconnection may use another Google account; never retain its predecessor's token.
+    if not credentials.refresh_token:
+        raise RepositoryAuthenticationRequired()
+    return {'encrypted_refresh_token': encrypt_token(credentials.refresh_token)}
 
 
 def save_repository_credentials(repository, credentials, user_id=None):
@@ -103,52 +82,52 @@ def save_repository_credentials(repository, credentials, user_id=None):
     return stored
 
 
-def load_repository_credentials(repository_id, force_refresh=False, *, user_id=None):
-    from chatbot.models.repository_token_models import RepositoryToken
+def credentials_from_refresh_token(refresh_token):
+    """Exchange a refresh token for credentials used only by the current process."""
     from chatbot.views.Media.google_drive_integration import (
         GOOGLE_DRIVE_SCOPES, get_client_secret_path,
     )
 
-    try:
-        stored = RepositoryToken.objects.select_related('repository').get(
-            repository_id=repository_id, user_id=user_id,
-        )
-    except RepositoryToken.DoesNotExist as exc:
-        raise RepositoryConnectionRequired() from exc
+    if not refresh_token:
+        raise RepositoryAuthenticationRequired()
     with open(get_client_secret_path()) as client_file:
         config = json.load(client_file)
     client = config.get('web') or config.get('installed')
-    expiry = stored.token_expiry
-    if expiry and timezone.is_aware(expiry):
-        expiry = expiry.astimezone(datetime_timezone.utc).replace(tzinfo=None)
-    try:
-        access_token = decrypt_token(stored.encrypted_access_token)
-    except (InvalidToken, UnicodeError, ValueError):
-        access_token = None
-    try:
-        refresh_token = (decrypt_token(stored.encrypted_refresh_token)
-                         if stored.encrypted_refresh_token else None)
-    except (InvalidToken, UnicodeError, ValueError):
-        refresh_token = None
     credentials = Credentials(
-        token=access_token,
+        token=None,
         refresh_token=refresh_token,
         token_uri=client['token_uri'],
         client_id=client['client_id'],
         client_secret=client['client_secret'],
         scopes=GOOGLE_DRIVE_SCOPES,
-        expiry=expiry,
     )
-    if force_refresh or not credentials.valid:
-        if not refresh_token:
-            raise RepositoryAuthenticationRequired()
-        try:
-            credentials.refresh(Request())
-        except RefreshError as exc:
-            if is_repository_auth_error(exc):
-                raise RepositoryAuthenticationRequired() from exc
-            raise
-        save_repository_credentials(stored.repository, credentials, stored.user_id)
+    try:
+        credentials.refresh(Request())
+    except RefreshError as exc:
+        if is_repository_auth_error(exc):
+            raise RepositoryAuthenticationRequired() from exc
+        raise
+    return credentials
+
+
+def load_repository_credentials(repository_id, *, user_id=None):
+    from chatbot.models.repository_token_models import RepositoryToken
+
+    try:
+        stored = RepositoryToken.objects.get(repository_id=repository_id, user_id=user_id)
+    except RepositoryToken.DoesNotExist as exc:
+        raise RepositoryConnectionRequired() from exc
+    try:
+        refresh_token = (decrypt_token(stored.encrypted_refresh_token)
+                         if stored.encrypted_refresh_token else None)
+    except (InvalidToken, UnicodeError, ValueError) as exc:
+        raise RepositoryAuthenticationRequired() from exc
+    credentials = credentials_from_refresh_token(refresh_token)
+    if credentials.refresh_token != refresh_token:
+        # Preserve a rotated refresh token without overwriting a concurrent reconnection.
+        RepositoryToken.objects.filter(
+            pk=stored.pk, encrypted_refresh_token=stored.encrypted_refresh_token,
+        ).update(**_credential_defaults(credentials), updated_at=timezone.now())
     return credentials
 
 
@@ -186,5 +165,5 @@ def validate_repository_sync_access(repository_id, *, user_id=None):
                 raise RepositoryAccessDenied()
             return
         if attempt == 0:
-            credentials = load_repository_credentials(repository_id, force_refresh=True, user_id=user_id)
+            credentials = load_repository_credentials(repository_id, user_id=user_id)
     raise RepositoryAuthenticationRequired()

@@ -117,7 +117,6 @@ def _format_item_for_save(item, organization_slug):
 def process_google_drive_import(
     *,
     session_id,
-    credentials_data=None,
     folder_url,
     folder_id,
     company_id=None,
@@ -126,7 +125,6 @@ def process_google_drive_import(
     repository_id=None,
     user_id=None,
 ):
-    from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
     from googleapiclient.errors import HttpError
 
@@ -150,10 +148,7 @@ def process_google_drive_import(
     })
 
     try:
-        if credentials_data:
-            # Allow jobs queued before token-table storage was deployed to finish.
-            credentials = Credentials(**credentials_data)
-        elif repository_id:
+        if repository_id:
             from chatbot.utils.repository_tokens import load_repository_credentials
             credentials = load_repository_credentials(repository_id, user_id=user_id)
         else:
