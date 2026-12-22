@@ -21,7 +21,7 @@ MAX_UPLOAD_FILE_SIZE_MB=100
 - `VECTOR_CALLBACK_URL`: this Commons' callback endpoint, as the Vector service reaches it. Keep the trailing slash. Its host must be in `ALLOWED_HOSTS`, or every callback is refused with 400: if the Vector service reaches Commons through an internal hostname or IP instead of the public domain, add that to `ALLOWED_HOSTS`.
 - `INTERNAL_ACCESS_TOKEN`: must be the same value as `INTERNAL_API_TOKEN` in the Vector service's `.env`, or every callback is refused with 401. If it is already set, keep it.
 - Without `VECTOR_CALLBACK_URL` or `INTERNAL_ACCESS_TOKEN`, nothing breaks, but no indexing status is tracked.
-- `MAX_UPLOAD_FILE_SIZE_MB`: the largest file, in MB, that Upload media and Add media accept; without it, 100 is used. It replaces `max_file_size_mb` in the Doc Text Extractor bot's other params, which is no longer read.
+- `MAX_UPLOAD_FILE_SIZE_MB`: the largest file, in MB, that Upload media, Add media and repository imports accept; without it, 100 is used. It replaces `max_file_size_mb` in the Doc Text Extractor bot's other params, which is no longer read.
 
 ## 2. Vector service
 
