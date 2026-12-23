@@ -143,5 +143,7 @@ def sync_google_drive_repository(sync_id, user_id=None):
             values['last_successful_sync'] = run.end_time
         else:
             values['last_failed_sync'] = run.end_time
+        if run.status in (CONSTANTS.COMPLETED, CONSTANTS.PARTIAL):
+            values['status'] = run.status
         Repository.objects.filter(pk=repository.pk).update(**values)
     return {'sync_id': str(run.pk), 'status': run.status}
