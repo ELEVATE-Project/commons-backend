@@ -5,6 +5,8 @@ This release tracks each Media file's indexing status. Commons sets Queued when 
 
 Files imported from Google Drive are no longer saved to S3: Commons downloads each one from its Google Drive link when it needs it. This needs no `.env` keys, but the Commons servers must be able to reach `drive.usercontent.google.com` and `docs.google.com` over HTTPS.
 
+Google Drive repositories now support manual sync from the repository actions menu. Sync reconciles imported resources with the current folder contents in the background. It requires the token encryption key below; see Manual Repository Sync for usage and verification.
+
 ## 1. Add these keys to .env
 
 Add them to the `commons-backend` secret in Vault for each environment; the deployment builds `.env` from it.
@@ -16,12 +18,16 @@ INTERNAL_ACCESS_TOKEN=<same value as INTERNAL_API_TOKEN in the Vector service's 
 
 # Largest file, in MB, that can be uploaded
 MAX_UPLOAD_FILE_SIZE_MB=100
+
+# Encrypt saved Google Drive refresh tokens for manual repository sync
+REPOSITORY_TOKEN_ENCRYPTION_KEY=<Fernet key shared by Commons and its Celery workers>
 ```
 
 - `VECTOR_CALLBACK_URL`: this Commons' callback endpoint, as the Vector service reaches it. Keep the trailing slash. Its host must be in `ALLOWED_HOSTS`, or every callback is refused with 400: if the Vector service reaches Commons through an internal hostname or IP instead of the public domain, add that to `ALLOWED_HOSTS`.
 - `INTERNAL_ACCESS_TOKEN`: must be the same value as `INTERNAL_API_TOKEN` in the Vector service's `.env`, or every callback is refused with 401. If it is already set, keep it.
 - Without `VECTOR_CALLBACK_URL` or `INTERNAL_ACCESS_TOKEN`, nothing breaks, but no indexing status is tracked.
 - `MAX_UPLOAD_FILE_SIZE_MB`: the largest file, in MB, that Upload media, Add media and repository imports accept; without it, 100 is used. It replaces `max_file_size_mb` in the Doc Text Extractor bot's other params, which is no longer read.
+- `REPOSITORY_TOKEN_ENCRYPTION_KEY`: required to save and read Google Drive refresh tokens. Generate once per environment with `.venv/bin/python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'` and save it in Vault. Keep the same value across app instances and Celery workers and retain it across deployments. Replacing it makes existing saved tokens unreadable, requiring users to reconnect Google Drive.
 
 ## 2. Vector service
 
@@ -38,6 +44,8 @@ Deploy the Vector service first. An older Vector service ignores `callback_url` 
 - `0096_media_status`: adds the indexing status columns to Media.
 - `0097_backfill_media_status`: marks every existing file Completed.
 - `0098_media_file_blank`: lets a Media file be empty, for files imported from Google Drive. It changes no columns.
+- `0099_repository_tokens`: stores encrypted Google Drive refresh tokens per repository and user.
+- `0100_repository_syncs`: stores sync runs, statuses, file counts, timing and errors.
 
 ## 4. Restart uvicorn and the Celery worker.
 Both read these keys only when they start.
@@ -74,7 +82,7 @@ Run it on each environment's own server, from the `commons-backend` folder. It d
 - The log shows each file's result and the totals at the end: files deleted, kept and failed, and the space freed. The bucket size in the AWS console updates about once a day.
 - The app's AWS user needs `s3:GetBucketVersioning` and `s3:DeleteObject`, and for a bucket that keeps versions, also `s3:ListBucketVersions` and `s3:DeleteObjectVersion`: every version is deleted, so the space is freed.
 
-# Release 2.0.0 — Repository Deletion and Media Backfill
+# Repository Deletion and Media Backfill
 
 ## 1. Features
 
@@ -117,11 +125,11 @@ The backfill requires `gdown==6.0.0`. This version is pinned because the script 
 ## 3. Apply database migrations
 
 ```bash
-.venv/bin/python manage.py migrate chatbot 0098
+.venv/bin/python manage.py migrate
 .venv/bin/python manage.py showmigrations chatbot
 ```
 
-Already done if you ran the migrations above. Do not migrate to 0095: that undoes `0096_media_status` and drops the indexing status columns.
+Already done if you ran the migrations above. Apply through `0100_repository_syncs`. Do not target an earlier migration: targeting `0098` removes the token and sync tables, and targeting `0095` also drops the indexing status columns.
 
 - `0094_repository_files` adds the nullable media-to-repository relationship.
 - `0095_repository_delete_log` creates the deletion audit table.
@@ -194,3 +202,46 @@ Unlinked media are not automatically discovered by repository deletion, unless t
 
 Repositories stuck in `IN-PROGRESS` remain blocked from deletion. Investigate the import outcome before changing their status; the backfill does not repair import statuses.
 
+# Manual Repository Sync
+
+## 1. Features and usage
+
+In the Google Drive repository list, open a repository's actions menu, choose **Sync File**, and confirm. The request is queued for Celery; refresh the browser later to see updated repository data. This is a manual operation, with no recurring schedule added by this release.
+
+- Scans the Google Drive folder recursively, including all pages and subfolders, and matches imported files by Drive file ID within the repository.
+- Imports new supported files. Reprocesses existing files when Drive's `modifiedTime` is newer than the media's `updated_at`, or when their indexing status is Failed. Unchanged files are skipped.
+- Removes imported files that are no longer in the folder, including their nested extracted documents, stored assets and vector entries. It does not delete original Google Drive files or unrelated media.
+- Completes folder discovery before changing files. An inaccessible folder, incomplete listing or invalid metadata stops the sync before removals. Missing or duplicate Drive IDs in existing linked media also stop reconciliation.
+- Rejects overlapping imports or syncs for the same repository. Repository deletion is blocked while a sync is Queued or Running. If linked source files are still indexing, the worker fails the run and asks the user to retry after indexing finishes.
+- Records each run as `MANUAL`, progressing through `QUEUED` → `RUNNING` → `COMPLETED`, `PARTIAL` or `FAILED`. Successful file operations are retained when other operations fail; a sync is not one atomic replacement of the repository.
+
+## 2. Google Drive connection and deployment
+
+Apply migrations through `0100_repository_syncs`, configure `REPOSITORY_TOKEN_ENCRYPTION_KEY` as described above, and restart uvicorn and Celery. The worker needs the existing Google OAuth client configuration and access to Google Drive and Google's token endpoint. No Celery Beat schedule is required.
+
+Each user must connect a Google account with access to the repository's folder. App permissions, including superuser access, do not grant Google Drive access or permission to reuse another user's saved connection. Refresh tokens are stored encrypted; access tokens are refreshed for use by the current process.
+
+Existing repositories without a saved connection prompt the user to connect Google Drive. An expired or revoked connection prompts reconnection; lost folder access requires restoring access or connecting an account that can access the folder. After connecting, retry **Sync File**.
+
+## 3. API and results
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/repositories/<uuid>/sync/` | Queue a manual sync; no request body required. Returns 202 with the run in `result`. |
+| GET | `/api/repositories/<uuid>/sync/` | Return the latest run in `result`, or `null` if no run exists. |
+
+Both endpoints require authentication and use the repository listing's access scope. Session-authenticated POST requests require CSRF protection. The repository list and detail responses also include `sync_status` and `latest_sync`; the original repository import `status` is separate from the sync result.
+
+The run includes `total_files_scanned`, `files_added`, `files_updated`, `files_deleted`, `total_failures`, `start_time`, `end_time`, `duration_ms`, `error_code` and `error_message`. Added, updated and deleted counts refer to source files, not every nested document. Unsupported new files are skipped and do not count as additions. Worker completion updates the repository's resource count and last-sync timestamps; partial and failed runs update `last_failed_sync`.
+
+POST returns 409 if an import or sync is active; 400 for unsupported providers or a missing/invalid Google connection; 403 when the connected account cannot access the folder; and 503 when access verification or task queueing fails. Connection errors include `GOOGLE_DRIVE_CONNECTION_REQUIRED`, `GOOGLE_DRIVE_REAUTH_REQUIRED` or `GOOGLE_DRIVE_ACCESS_DENIED` in `error_code`.
+
+With asynchronous Vector indexing enabled, each added or updated file waits for indexing of itself and its nested documents to finish. The wait polls every 2 seconds for up to 1,200 seconds per source file. Indexing failures or timeouts count as failures and mark the media Failed for a later retry. These timings are code constants, not new `.env` settings.
+
+## 4. Verify manual sync
+
+1. Use a test Google Drive repository with completed indexing and a connected Google account. Add one supported file, modify one existing file, and move one imported file out of the folder.
+2. Choose **Sync File**, confirm, and check that POST returns 202. Read the sync endpoint until the run finishes; verify its added, updated and deleted counts and any errors.
+3. Refresh the repository and Media lists. Confirm the new and changed content is indexed, the removed file and its nested resources are gone from Commons, and the original Drive files remain intact.
+4. Run sync again without further changes. Expect `COMPLETED` with no additions, updates or deletions, provided the earlier run completed successfully.
+5. Check that a second sync request and repository deletion are rejected while a run is active. For a user without a saved connection, confirm the UI offers Google Drive connection and allows retry afterward.
