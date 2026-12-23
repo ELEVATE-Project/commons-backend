@@ -34,6 +34,7 @@ def get_auto_extracted_data(file_path, company_bot_id=None, file_extension=None,
 
     log_prefix = _log_prefix(other_data)
     started_at = time.monotonic()
+
     file_size = os.path.getsize(file_path) if os.path.exists(file_path) else None
     logger.info(
         f"{log_prefix} extraction started extension={file_extension} size_bytes={file_size} "

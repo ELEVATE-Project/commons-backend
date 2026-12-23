@@ -18,6 +18,7 @@ from chatbot.utils.knowledge_service.base_task_utils import determine_media_type
 from chatbot.utils.knowledge_service.cache_manager import CacheManager
 from chatbot.utils.knowledge_service.duplicate_detector import DuplicateDetector
 from chatbot.utils.themes.theme_classification_service import enqueue_theme_classification
+from chatbot.utils.tracing.langfuse_client import leaf_span, stage_trace, update_trace_output
 from django.core.files.base import ContentFile
 import base64
 from django.utils.text import slugify
@@ -1143,50 +1144,63 @@ class BatchMediaSaveView(View):
 
             print(f"Starting batch save for {len(media_items)} files")
 
-            # Process each file with fault tolerance
-            for i, item_data in enumerate(media_items):
-                filename = item_data.get('filename', f'File_{i}')
-                print(f"Processing file {i + 1}/{len(media_items)}: {filename}")
+            with stage_trace(
+                'batch_media_save',
+                session_id=session_id,
+                metadata={'company_bot_id': company_bot_id, 'item_count': len(media_items)},
+                input={'item_count': len(media_items)},
+            ):
+                # Process each file with fault tolerance
+                for i, item_data in enumerate(media_items):
+                    filename = item_data.get('filename', f'File_{i}')
+                    print(f"Processing file {i + 1}/{len(media_items)}: {filename}")
 
-                try:
-                    bypass_similarity = item_data.get('bypass_similarity', False)
-                    result = self.save_single_item_with_vector_db_wait_safe(
-                        item_data=item_data,
-                        company_bot_id=company_bot_id,
-                        user_profile=user_profile,
-                        session_id=session_id,
-                        bypass_similarity=bypass_similarity
-                    )
+                    with leaf_span(f'save_file:{filename}', input={'filename': filename}) as file_span:
+                        try:
+                            bypass_similarity = item_data.get('bypass_similarity', False)
+                            result = self.save_single_item_with_vector_db_wait_safe(
+                                item_data=item_data,
+                                company_bot_id=company_bot_id,
+                                user_profile=user_profile,
+                                session_id=session_id,
+                                bypass_similarity=bypass_similarity
+                            )
 
-                    # Track statistics
-                    if result['success']:
-                        stats['successful'] += 1
-                    else:
-                        stats['failed'] += 1
-                        if result.get('partial_success'):
-                            stats['partial_success'] += 1
-                        if result.get('error_type') in ['VECTOR_DB_TIMEOUT', 'WAIT_ERROR']:
-                            stats['timeouts'] += 1
-                        if result.get('error_type') == 'SIMILARITY_CHECK_FAILED':
-                            stats['similarity_failures'] += 1
+                            # Track statistics
+                            if result['success']:
+                                stats['successful'] += 1
+                            else:
+                                stats['failed'] += 1
+                                if result.get('partial_success'):
+                                    stats['partial_success'] += 1
+                                if result.get('error_type') in ['VECTOR_DB_TIMEOUT', 'WAIT_ERROR']:
+                                    stats['timeouts'] += 1
+                                if result.get('error_type') == 'SIMILARITY_CHECK_FAILED':
+                                    stats['similarity_failures'] += 1
 
-                    results.append(result)
-                    print(
-                        f"File {i + 1} result: {'✓' if result['success'] else '✗'} - {result.get('message', 'No message')}")
+                            results.append(result)
+                            print(
+                                f"File {i + 1} result: {'✓' if result['success'] else '✗'} - {result.get('message', 'No message')}")
+                            if file_span:
+                                file_span.update(output=result)
 
-                except Exception as item_error:
-                    print(f"Critical error processing {filename}: {item_error}")
-                    stats['failed'] += 1
-                    results.append({
-                        'success': False,
-                        'filename': filename,
-                        'message': f'Critical processing error: {str(item_error)}',
-                        'error_type': 'CRITICAL_ERROR',
-                        'file_index': item_data.get('file_index', i),
-                        'file_key': item_data.get('file_key'),
-                        'session_id': session_id,
-                        'vector_db_saved': False
-                    })
+                        except Exception as item_error:
+                            print(f"Critical error processing {filename}: {item_error}")
+                            stats['failed'] += 1
+                            results.append({
+                                'success': False,
+                                'filename': filename,
+                                'message': f'Critical processing error: {str(item_error)}',
+                                'error_type': 'CRITICAL_ERROR',
+                                'file_index': item_data.get('file_index', i),
+                                'file_key': item_data.get('file_key'),
+                                'session_id': session_id,
+                                'vector_db_saved': False
+                            })
+                            if file_span:
+                                file_span.update(level='ERROR', status_message=str(item_error))
+
+                update_trace_output(stats)
 
             # Preserve cache for failed files
             failed_cache_keys = []

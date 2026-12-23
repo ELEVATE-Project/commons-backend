@@ -7,6 +7,8 @@ Files imported from Google Drive are no longer saved to S3: Commons downloads ea
 
 Google Drive repositories now support manual sync from the repository actions menu. Sync reconciles imported resources with the current folder contents in the background. It requires the token encryption key below; see Manual Repository Sync for usage and verification.
 
+The main AI steps — Google Drive import, theme classification, and batch file extract/save — can now send traces to Langfuse, a dashboard that shows what the AI did step by step, including the tokens it used and what that cost. This is fully optional: with no Langfuse keys set, nothing else changes. See LLM Observability (Langfuse) below.
+
 ## 1. Add these keys to .env
 
 Add them to the `commons-backend` secret in Vault for each environment; the deployment builds `.env` from it.
@@ -245,3 +247,45 @@ With asynchronous Vector indexing enabled, each added or updated file waits for 
 3. Refresh the repository and Media lists. Confirm the new and changed content is indexed, the removed file and its nested resources are gone from Commons, and the original Drive files remain intact.
 4. Run sync again without further changes. Expect `COMPLETED` with no additions, updates or deletions, provided the earlier run completed successfully.
 5. Check that a second sync request and repository deletion are rejected while a run is active. For a user without a saved connection, confirm the UI offers Google Drive connection and allows retry afterward.
+
+# LLM Observability (Langfuse)
+
+## 1. What this is
+
+Langfuse is a dashboard that shows what happened during each AI step in Commons: Google Drive import, theme classification, and batch file extract/save. For each one, it shows how long it took, what was sent to the AI model, what the model answered, and how many tokens (and how much money) it used. This makes it much easier to see why something failed or ran slowly, without digging through server logs.
+
+This only watches — it does not change what Commons does. If the keys below are missing, or Langfuse itself has a problem, file import, extraction and classification still work exactly the same; nothing is sent anywhere, and nothing fails because of it.
+
+## 2. Add these keys to .env
+
+```
+# Langfuse account keys — get these from your Langfuse project settings
+LANGFUSE_SECRET_KEY=""
+LANGFUSE_PUBLIC_KEY=""
+LANGFUSE_HOST="https://cloud.langfuse.com"
+
+# Optional: choose which AI steps get traced (default: all)
+LANGFUSE_TRACE_MODE=all
+LANGFUSE_TRACE_NAMES=
+```
+
+- `LANGFUSE_SECRET_KEY` / `LANGFUSE_PUBLIC_KEY`: copy these from your Langfuse project. Leave both blank to turn tracing off completely — nothing is sent to Langfuse, and nothing else in Commons is affected.
+- `LANGFUSE_HOST`: which Langfuse server to send traces to. Use `https://cloud.langfuse.com` for Langfuse Cloud, or your own self-hosted URL.
+- `LANGFUSE_TRACE_MODE`: which AI steps to trace.
+    - `all` (default): trace every step.
+    - `none` or `off`: trace nothing. Same effect as leaving the keys blank.
+    - `include`: trace only the step names listed in `LANGFUSE_TRACE_NAMES`.
+    - `exclude`: trace every step except the ones listed in `LANGFUSE_TRACE_NAMES`.
+- `LANGFUSE_TRACE_NAMES`: a comma-separated list of step names, only used with `include` or `exclude`. The step names are: `google_drive_import`, `theme_classification`, `batch_media_extract`, `batch_media_save`.
+    - Example: `LANGFUSE_TRACE_MODE=include` with `LANGFUSE_TRACE_NAMES=theme_classification,google_drive_import` traces only those two steps and nothing else.
+
+## 3. Restart uvicorn and the Celery worker
+
+Both read these keys only when they start.
+
+## 4. Verify it works
+
+1. Set `LANGFUSE_SECRET_KEY`, `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_HOST`, then restart uvicorn and the Celery worker.
+2. Trigger one of the traced steps — for example, import a Google Drive folder, or upload and save a file.
+3. Open your Langfuse project in the browser. A new trace should appear named after the step (for example `google_drive_import`), with the smaller steps inside it and, for each AI call, the tokens used and the cost.
+4. To check that turning it off is also safe: clear `LANGFUSE_SECRET_KEY`/`LANGFUSE_PUBLIC_KEY` (or set `LANGFUSE_TRACE_MODE=none`), restart, and repeat the same action. It should finish exactly as before — the only difference is no new trace appears in Langfuse.

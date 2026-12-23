@@ -55,7 +55,7 @@ def main(csv_path: str | None = None):
     print(f"  {len(chats)} user responses, {len(schools)} canonical schools")
 
     normalizer = Normalizer(schools)
-    fuzzer = FuzzyMatcher(schools)
+    fuzzer = FuzzyMatcher(schools, company_id=company_bot.company_id)
     tokener = TokenMatcher(schools)
 
     results: dict[int, tuple[dict, float, str]] = {}

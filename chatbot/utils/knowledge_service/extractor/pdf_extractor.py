@@ -31,20 +31,20 @@ class PDFExtractor:
     def __init__(self, image_processor):
         self.image_processor = image_processor
 
-    def extract_comprehensive_content_for_urls(self, content_bytes: bytes) -> Tuple[str, List[str]]:
+    def extract_comprehensive_content_for_urls(self, content_bytes: bytes) -> Tuple[str, List[str], Dict[str, Any]]:
         """Extract comprehensive PDF content and hyperlinks using PyMuPDF
 
         Args:
             content_bytes: PDF file content as bytes
 
         Returns:
-            Tuple of (comprehensive_text, extracted_hyperlinks)
+            Tuple of (comprehensive_text, extracted_hyperlinks, extraction_stats)
         """
         try:
             if not HAS_PYMUPDF:
                 # Fallback to basic text extraction
-                text = self.extract_text_enhanced(content_bytes)
-                return text, []
+                text, stats = self.extract_text_enhanced(content_bytes)
+                return text, [], stats
 
             logger.info("=" * 80)
             logger.info("EXTRACTING COMPREHENSIVE PDF CONTENT FOR URL EXTRACTION")
@@ -58,8 +58,9 @@ class PDFExtractor:
                 doc = fitz.open(temp_file_path)
                 text_parts = []
                 extracted_hyperlinks = []
+                pages_total = len(doc)
 
-                logger.info(f"Processing {len(doc)} pages for content and hyperlinks...")
+                logger.info(f"Processing {pages_total} pages for content and hyperlinks...")
 
                 for page_num in range(len(doc)):
                     page = doc.load_page(page_num)
@@ -100,7 +101,13 @@ class PDFExtractor:
                     if len(extracted_hyperlinks) > 10:
                         logger.info(f"  ... and {len(extracted_hyperlinks) - 10} more URLs")
 
-                return comprehensive_text, extracted_hyperlinks
+                stats = {
+                    'pages_total': pages_total,
+                    'pages_with_ocr': 0,
+                    'ocr_page_numbers': [],
+                    'extraction_method': 'text',
+                }
+                return comprehensive_text, extracted_hyperlinks, stats
 
             finally:
                 if os.path.exists(temp_file_path):
@@ -109,19 +116,31 @@ class PDFExtractor:
         except Exception as e:
             logger.error(f"Error extracting comprehensive PDF content: {e}")
             # Fallback to basic text extraction
-            text = self.extract_text_enhanced(content_bytes)
-            return text, []
+            text, stats = self.extract_text_enhanced(content_bytes)
+            return text, [], stats
 
-    def extract_text_enhanced(self, content_bytes: bytes) -> str:
+    def extract_text_enhanced(self, content_bytes: bytes) -> Tuple[str, Dict[str, Any]]:
         """Enhanced PDF text extraction with multiple methods
 
         Args:
             content_bytes: PDF file content as bytes
 
         Returns:
-            Extracted text content
+            Tuple of (extracted text content, extraction_stats)
         """
         text = ""
+
+        try:
+            pages_total = len(PyPDF2.PdfReader(io.BytesIO(content_bytes)).pages)
+        except Exception:
+            pages_total = None
+
+        stats = {
+            'pages_total': pages_total,
+            'pages_with_ocr': 0,
+            'ocr_page_numbers': [],
+            'extraction_method': 'text',
+        }
 
         # Try pdfplumber first if available
         if HAS_PDFPLUMBER:
@@ -144,7 +163,7 @@ class PDFExtractor:
 
                 if text and len(text.strip()) > 50:
                     logger.info(f"pdfplumber extracted {len(text)} characters")
-                    return text
+                    return text, stats
             except Exception as e:
                 logger.error(f"pdfplumber failed: {e}")
 
@@ -169,7 +188,7 @@ class PDFExtractor:
 
                 if text and len(text.strip()) > 50:
                     logger.info(f"PyMuPDF extracted {len(text)} characters")
-                    return text
+                    return text, stats
             except Exception as e:
                 logger.error(f"PyMuPDF failed: {e}")
 
@@ -188,11 +207,14 @@ class PDFExtractor:
         # Try OCR if text extraction failed
         if (not text or len(text.strip()) < 50) and self.image_processor.enable_ocr:
             logger.info("Attempting OCR on potentially scanned document")
-            ocr_text = self.image_processor.perform_ocr_on_pdf(content_bytes)
+            ocr_text, ocr_page_numbers = self.image_processor.perform_ocr_on_pdf(content_bytes)
             if ocr_text:
+                stats['pages_with_ocr'] = len(ocr_page_numbers)
+                stats['ocr_page_numbers'] = ocr_page_numbers
+                stats['extraction_method'] = 'mixed' if text else 'ocr'
                 text = text + "\n\n[OCR Content]\n" + ocr_text if text else ocr_text
 
-        return text
+        return text, stats
 
     def extract_text(self, file) -> str:
         """Extract text from PDF (fallback method)
