@@ -27,7 +27,7 @@ from chatbot.views.drf_views import CompanyChatListCreateView, CompanyChatRetrie
     CompanyBotListCreateView, CompanyBotRetrieveUpdateDestroyView, ProfileListCreateView, \
     ProfileRetrieveUpdateDestroyView, ChatSessionListCreateView, ChatSessionRetrieveUpdateDestroyView, \
     ChatSessionRetrieveUpdateDestroyViewSession, BotVernacularListCreateView, BotVernacularRetrieveUpdateDestroyView, \
-    FlowImageConfigView, FlowLanguagesView, FlowConnectionInfoView, RepositoryListView, RepositoryDetailView
+    FlowImageConfigView, FlowLanguagesView, FlowConnectionInfoView, RepositoryListView, RepositoryDetailView, RepositorySyncView
 from chatbot.views.mitra_views import \
     create_project_view
 from chatbot.views.recommendation import generate_recommendation
@@ -36,6 +36,7 @@ from chatbot.views.story_views import end_story, end_story_v2, StoryListCreateVi
 from rest_framework.routers import DefaultRouter
 from chatbot.views.Media.media_api_views import MediaViewSet
 from chatbot.views.Media import google_drive_integration
+from chatbot.views.Media.google_drive_changes import GoogleDriveFolderContentsView
 
 app_name = "chatbot"
 
@@ -97,6 +98,7 @@ urlpatterns = [
     path('api/flow-connection-info/', FlowConnectionInfoView.as_view(), name='flow-connection-info'),
     path('api/repositories/', RepositoryListView.as_view(), name='repository-list'),
     path('api/repositories/<uuid:pk>/', RepositoryDetailView.as_view(), name='repository-detail'),
+    path('api/repositories/<uuid:pk>/sync/', RepositorySyncView.as_view(), name='repository-sync'),
 
     path('api/save-company-chat/', save_chats_view, name="save-company-chat"),
     path('api/create-chatsession/', create_chatsession, name="create-chatsession"),
@@ -157,6 +159,7 @@ urlpatterns = [
     path('google-drive/auth/', google_drive_integration.GoogleDriveAuthView.as_view(), name='google_drive_auth'),
     path('google-drive/callback/', google_drive_integration.GoogleDriveCallbackView.as_view(), name='google_drive_callback'),
     path('google-drive/files/import/', google_drive_integration.GoogleDriveFileImportView.as_view(), name='google_drive_file_import'),
+    path('google-drive/folder-contents/', GoogleDriveFolderContentsView.as_view(), name='google_drive_folder_contents'),
     
     # Media Search V2 - Vector Database powered search
     path('api/v2/media/', MediaSearchV2View.as_view(), name='media-search-v2'),

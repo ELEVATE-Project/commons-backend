@@ -249,7 +249,7 @@ class BatchMediaSaveView(View):
             }
 
     def save_single_item_with_vector_db_wait_safe(self, item_data, company_bot_id, user_profile, session_id,
-                                                  bypass_similarity=False):
+                                                  bypass_similarity=False, *, existing_media_id=None):
         """Save a single media item with comprehensive error handling"""
         file_key = item_data.get('file_key')
         filename = item_data.get('filename', 'Unknown')
@@ -344,7 +344,7 @@ class BatchMediaSaveView(View):
                         org_id=organization_instance.pk if organization_instance else None,
                     )
                 file_title = self.get_file_title_from_item(item_data, filename)
-                media = Media(
+                media_values = dict(
                     name=file_title,
                     repository=repository,
                     media_type=item_data.get('media_type', FileTypeChoices.TXT.value),
@@ -355,6 +355,35 @@ class BatchMediaSaveView(View):
                     url=item_data.get('source_url') if self.is_google_drive_import(item_data) else None,
                     source_provider=item_data.get('source_provider') or CONSTANTS.LOCAL,
                 )
+                if existing_media_id is not None:
+                    # Only the internal sync worker supplies this ID; never accept it from item_data.
+                    media = Media.objects.get(
+                        pk=existing_media_id, repository=repository,
+                        organization=organization_instance, parent__isnull=True,
+                    )
+                    from chatbot.utils.repository_deletion import delete_repository_media, media_subtree
+                    delete_repository_media(media_subtree(
+                        media.subdocuments.values_list('pk', flat=True),
+                    ))
+                    for image in media.images.all():
+                        if image.file:
+                            image.file.delete(save=False)
+                    media.images.all().delete()
+                    KeyValue.objects.filter(media=media).delete()
+                    media.tags.clear()
+                    for field, value in media_values.items():
+                        setattr(media, field, value)
+                    media.extracted_text = extracted_text
+                    media.status = None
+                    media.failed_reason = None
+                    # Clear old derived content when extraction no longer produces it.
+                    media.markdown_file = None
+                    media.primary_theme = None
+                    media.primary_theme_name = None
+                    media.primary_theme_confidence = None
+                    media.primary_theme_reasoning = None
+                else:
+                    media = Media(**media_values)
 
                 # A Google Drive file is not saved to storage: it is downloaded from its Drive link when needed.
                 downloads_from_drive = self.is_google_drive_import(item_data) and media.url
@@ -376,6 +405,8 @@ class BatchMediaSaveView(View):
 
                 # Save and get the vector DB task ID
                 vector_task_id = media.save()
+                if existing_media_id is not None and not vector_task_id:
+                    raise RuntimeError('Vector replacement could not be started; retry sync.')
 
                 if self.is_google_drive_import(item_data):
                     org_id = (
@@ -399,6 +430,7 @@ class BatchMediaSaveView(View):
             except Exception as media_save_error:
                 return {
                     'success': False,
+                    'media_id': getattr(locals().get('media'), 'pk', None),
                     'filename': filename,
                     'message': f'Media save failed: {str(media_save_error)}',
                     'error_type': 'MEDIA_SAVE_FAILED',
@@ -612,6 +644,7 @@ class BatchMediaSaveView(View):
             traceback.print_exc()
             return {
                 'success': False,
+                'media_id': getattr(locals().get('media'), 'pk', None),
                 'filename': filename,
                 'message': f'Unexpected error: {str(unexpected_error)}',
                 'error_type': 'UNEXPECTED_ERROR',

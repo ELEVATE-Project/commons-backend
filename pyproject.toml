@@ -12,6 +12,7 @@ dependencies = [
     "celery>=5.6.2",
     "channels>=4.3.2",
     "channels-redis>=4.3.0",
+    "cryptography>=46.0.4",
     "coreapi>=2.3.3",
     "coreschema>=0.0.4",
     "daphne>=4.2.1",

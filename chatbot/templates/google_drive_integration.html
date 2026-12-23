@@ -27,16 +27,17 @@
             <thead>
                 <tr>
                     <th style="width:8%">Sl No</th>
-                    <th style="width:50%">Repository URL</th>
-                    <th style="width:17%">Status</th>
-                    <th style="width:25%">Created At</th>
+                    <th style="width:32%">Repository URL</th>
+                    <th style="width:14%">Import Status</th>
+                    <th style="width:18%">Created At</th>
+                    <th style="width:18%">Last Sync</th>
                     <th style="width:10%">Action</th>
                 </tr>
             </thead>
     
             <tbody id="repositories-body">
                 <tr>
-                    <td colspan="5">Loading repositories...</td>
+                    <td colspan="6">Loading repositories...</td>
                 </tr>
             </tbody>
         </table>
@@ -57,6 +58,37 @@
 </div>
 
 
+<dialog id="drive-reconnect-dialog" aria-labelledby="drive-reconnect-title" aria-describedby="drive-reconnect-description">
+    <h2 id="drive-reconnect-title">Connect Google Drive</h2>
+    <div class="delete-repository-body">
+        <p id="drive-reconnect-description">Connect a Google account that has access to this repository’s folder to sync its files.</p>
+        <p>This saves a connection only for your user and this repository. Other users’ connections remain unchanged. After connecting, return here and retry sync.</p>
+        <form method="dialog" id="drive-reconnect-form">
+            <button type="submit" autofocus>Cancel</button>
+            <a id="drive-reconnect-link" class="btn btn-primary" href="{{ google_drive_auth_url }}?reconnect=1">Connect Google Drive</a>
+        </form>
+    </div>
+</dialog>
+<dialog id="sync-repository-dialog" aria-labelledby="sync-repository-title" aria-describedby="sync-repository-description">
+    <h2 id="sync-repository-title">Sync repository?</h2>
+    <div class="delete-repository-body">
+        <p id="sync-repository-name"></p>
+        <div id="sync-repository-description">
+            <p>Syncing brings this repository up to date with its Google Drive folder:</p>
+            <ul>
+                <li>New supported files will be added and made searchable.</li>
+                <li>Changed files will be processed again and their searchable content updated.</li>
+                <li>Files no longer in the folder will be removed from this app and its search index.</li>
+                <li>Unchanged files will be kept. Files that previously failed processing will be retried.</li>
+            </ul>
+            <p>Original Google Drive files will stay intact. Syncing may take some time, and any failed changes may need another sync.</p>
+        </div>
+        <form id="sync-repository-form">
+            <button type="button" id="cancel-repository-sync" autofocus>Cancel</button>
+            <button type="submit" id="confirm-repository-sync">Sync repository</button>
+        </form>
+    </div>
+</dialog>
 <dialog id="delete-repository-dialog" aria-labelledby="delete-repository-title">
     <h2 id="delete-repository-title">Delete repository</h2>
     <div class="delete-repository-body">
@@ -69,6 +101,15 @@
         <button type="button" id="cancel-repository-delete" autofocus>Cancel</button>
         <button type="submit" class="delete-btn" id="confirm-repository-delete">Delete repository and files</button>
     </form>
+    </div>
+</dialog>
+<dialog id="sync-started-dialog" aria-labelledby="sync-started-title" aria-describedby="sync-started-message">
+    <h2 id="sync-started-title">Sync queued</h2>
+    <div class="repository-deleted-body">
+        <p id="sync-started-message">Your sync request was accepted and will run in the background. Refresh your browser later to see updated repository data.</p>
+        <form method="dialog">
+            <button type="submit" autofocus>OK</button>
+        </form>
     </div>
 </dialog>
 <dialog id="repository-deleted-dialog" aria-labelledby="repository-deleted-title" aria-describedby="repository-deleted-message">
@@ -91,6 +132,9 @@
 </dialog>
 
 <style>
+#drive-reconnect-dialog,
+#sync-repository-dialog,
+#sync-started-dialog,
 #repository-deleted-dialog,
 #repository-error-dialog,
 #delete-repository-dialog {
@@ -105,12 +149,16 @@
     box-shadow: 0 5px 15px rgba(0,0,0,0.3);
 }
 
+#drive-reconnect-dialog::backdrop,
+#sync-repository-dialog::backdrop,
+#sync-started-dialog::backdrop,
 #repository-deleted-dialog::backdrop,
 #repository-error-dialog::backdrop,
 #delete-repository-dialog::backdrop {
     background: rgba(0,0,0,0.6);
 }
 
+#sync-started-title,
 #repository-deleted-title {
     margin: 0;
     padding: 15px 20px;
@@ -125,6 +173,7 @@
     text-align: center;
 }
 
+#sync-started-message,
 #repository-deleted-message,
 #repository-error-message {
     margin: 0 0 25px;
@@ -133,6 +182,7 @@
     font-weight: bold;
 }
 
+#sync-started-dialog button,
 #repository-deleted-dialog button,
 #repository-error-dialog button {
     width: 100%;
@@ -147,20 +197,29 @@
     transition: background 0.2s;
 }
 
+#sync-started-dialog button:hover,
 #repository-deleted-dialog button:hover {
     background: #1b8f3a;
 }
 
-#repository-deleted-dialog button:focus-visible,
-#repository-error-dialog button:focus-visible {
-    outline: 2px solid #155724;
-    outline-offset: 3px;
+#sync-started-dialog button:focus,
+#repository-deleted-dialog button:focus,
+#repository-error-dialog button:focus {
+    outline: none;
+    box-shadow: none;
+}
+
+#sync-started-dialog button:focus-visible,
+#repository-deleted-dialog button:focus-visible {
+    background: #1b8f3a;
 }
 
 #delete-repository-dialog {
     width: 700px;
 }
 
+#drive-reconnect-title,
+#sync-repository-title,
 #delete-repository-title,
 #repository-error-title {
     margin: 0;
@@ -175,7 +234,8 @@
     background: #e74a3b;
 }
 
-#repository-error-dialog button:hover {
+#repository-error-dialog button:hover,
+#repository-error-dialog button:focus-visible {
     background: #c0392b;
 }
 
@@ -200,6 +260,8 @@
     color: #721c24;
 }
 
+#drive-reconnect-form,
+#sync-repository-form,
 #delete-repository-form {
     display: flex;
     flex-wrap: wrap;
@@ -208,6 +270,8 @@
     margin-top: 25px;
 }
 
+#drive-reconnect-form button,
+#sync-repository-form button,
 #delete-repository-form button {
     padding: 10px 25px;
     border: 1px solid transparent;
@@ -237,6 +301,7 @@
     background: #c0392b;
 }
 
+#sync-repository-form button:focus-visible,
 #delete-repository-form button:focus-visible {
     outline: 2px solid #721c24;
     outline-offset: 3px;
@@ -245,6 +310,28 @@
 #delete-repository-form button:disabled {
     opacity: 0.6;
     cursor: not-allowed;
+}
+
+#drive-reconnect-title,
+#sync-repository-title {
+    background: #fff3cd;
+    border-color: #ffeeba;
+    color: #856404;
+}
+
+#sync-repository-name {
+    font-weight: bold;
+    overflow-wrap: anywhere;
+}
+
+#cancel-repository-sync {
+    background: #f2f2f2;
+    color: #333;
+}
+
+#confirm-repository-sync {
+    background: #0d6efd;
+    color: white;
 }
 
 .module {
@@ -272,7 +359,7 @@
     background: #fff;
     border: 1px solid #dee2e6;
     border-radius: 6px;
-    overflow: hidden;
+    overflow: visible;
 }
 
 #repositories-table {
@@ -350,6 +437,85 @@
     background: #bb2d3b;
 }
 
+.repository-actions {
+    position: relative;
+    display: inline-block;
+}
+
+.repository-actions summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    color: #6c757d;
+    cursor: pointer;
+    list-style: none;
+}
+
+.repository-actions summary::-webkit-details-marker {
+    display: none;
+}
+
+.repository-actions summary:hover,
+.repository-actions[open] summary {
+    background: #dee2e6;
+    color: #343a40;
+}
+
+.repository-action-menu {
+    position: absolute;
+    z-index: 10;
+    top: 0;
+    right: calc(100% + 8px);
+    width: 160px;
+    overflow: hidden;
+    background: #fff;
+    border: 1px solid #dee2e6;
+    border-radius: 6px;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+}
+
+.repository-action-menu button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 13px 14px;
+    border: none;
+    border-radius: 0;
+    background: #fff;
+    color: #343a40;
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.repository-action-menu button + button {
+    border-top: 1px solid #dee2e6;
+}
+
+.repository-action-menu button:hover {
+    background: #f2f4f7;
+}
+
+.repository-action-menu .repository-delete-action {
+    color: #dc3545;
+}
+
+.repository-action-menu svg {
+    flex-shrink: 0;
+}
+
+.repository-actions summary:focus-visible,
+.repository-action-menu button:focus-visible {
+    outline: 2px solid #0d6efd;
+    outline-offset: -2px;
+}
+
 #repositories-table th:first-child,
 #repositories-table td:first-child {
     width: 80px;
@@ -398,22 +564,87 @@
 </style>
 
 
+{{ google_drive_connection_error_codes|json_script:"google-drive-connection-error-codes" }}
+{{ google_drive_reconnect_outcomes|json_script:"google-drive-reconnect-outcomes" }}
 <script>
 let page = 1;
 const limit = 10;
 document.addEventListener('DOMContentLoaded', function () {
+    const connectionErrorCodes = JSON.parse(document.getElementById('google-drive-connection-error-codes').textContent);
+    const reconnectOutcomes = JSON.parse(document.getElementById('google-drive-reconnect-outcomes').textContent);
     const dialog = document.getElementById('delete-repository-dialog');
     const deletedDialog = document.getElementById('repository-deleted-dialog');
     const errorDialog = document.getElementById('repository-error-dialog');
     const confirmDelete = document.getElementById('confirm-repository-delete');
     const cancelDelete = document.getElementById('cancel-repository-delete');
+    const syncStartedDialog = document.getElementById('sync-started-dialog');
+    const reconnectDialog = document.getElementById('drive-reconnect-dialog');
+    const syncDialog = document.getElementById('sync-repository-dialog');
+    let pendingSync = null;
+    document.getElementById('cancel-repository-sync').addEventListener('click', () => syncDialog.close());
+    syncDialog.addEventListener('close', () => { pendingSync = null; });
+    document.getElementById('sync-repository-form').addEventListener('submit', event => {
+        event.preventDefault();
+        if (!pendingSync) return;
+        const {repo, button} = pendingSync;
+        pendingSync = null;
+        syncDialog.close();
+        syncRepository(repo, button);
+    });
+    function confirmSync(repo, button) {
+        const importing = ['IN-PROGRESS', 'STARTED', 'PENDING', 'QUEUED', 'RUNNING'].includes((repo.status || '').toUpperCase());
+        if (importing || ['QUEUED', 'RUNNING'].includes(repo.sync_status)) {
+            showRepositoryError('This repository already has an import or sync in progress. Please wait for it to finish.', 'Unable to sync repository');
+            return;
+        }
+        pendingSync = {repo, button};
+        document.getElementById('sync-repository-name').textContent = repo.repository_name || 'Repository';
+        syncDialog.showModal();
+    }
     let selectedRepository = null;
     let deleting = false;
     let previewing = false;
-    function showDeletionError(message) {
+    function closeActionMenus(except = null) {
+        document.querySelectorAll('.repository-actions[open]').forEach(actions => {
+            if (actions !== except) actions.open = false;
+        });
+    }
+    document.addEventListener('click', event => {
+        closeActionMenus(event.target.closest('.repository-actions'));
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape') return;
+        const actions = document.querySelector('.repository-actions[open]');
+        if (actions) {
+            actions.open = false;
+            actions.querySelector('summary').focus();
+            event.preventDefault();
+        }
+    });
+    function showRepositoryError(message, title = 'Unable to delete repository') {
         if (dialog.open) dialog.close();
+        if (syncStartedDialog.open) syncStartedDialog.close();
+        document.getElementById('repository-error-title').textContent = title;
         document.getElementById('repository-error-message').textContent = message;
         errorDialog.showModal();
+    }
+    const reconnectUrl = new URL(window.location.href);
+    const reconnectResult = reconnectUrl.searchParams.get('reconnect');
+    if (reconnectUrl.searchParams.has('reconnect')) {
+        // Consume the OAuth result once, preserving other parameters and the hash.
+        reconnectUrl.searchParams.delete('reconnect');
+        window.history.replaceState(window.history.state, '', reconnectUrl.toString());
+    }
+    if (reconnectResult === reconnectOutcomes.accessDenied) {
+        showRepositoryError('The Google account you selected cannot access this repository’s folder, or the folder is unavailable. Ask the folder owner to grant access or connect an account that already has access, then retry sync.', 'Google Drive folder unavailable');
+    }
+    if (reconnectResult === reconnectOutcomes.success) {
+        document.getElementById('sync-started-title').textContent = 'Google Drive connected';
+        document.getElementById('sync-started-message').textContent = 'You are now connected to this repository. You can retry sync from the repository’s action menu.';
+        syncStartedDialog.showModal();
+    }
+    if ([reconnectOutcomes.failed, reconnectOutcomes.cancelled].includes(reconnectResult)) {
+        showRepositoryError('Google Drive was not reconnected. Please connect again before retrying sync.', 'Unable to connect Google Drive');
     }
     cancelDelete.addEventListener('click', () => dialog.close());
     dialog.addEventListener('cancel', event => {
@@ -446,7 +677,7 @@ document.addEventListener('DOMContentLoaded', function () {
             }
             dialog.showModal();
         } catch (error) {
-            showDeletionError(error.message);
+            showRepositoryError(error.message);
         } finally {
             previewing = false;
             button.disabled = false;
@@ -474,12 +705,56 @@ document.addEventListener('DOMContentLoaded', function () {
             selectedRepository = null;
             await loadRepositories();
         } catch (error) {
-            showDeletionError(error.message);
+            showRepositoryError(error.message);
         } finally {
             deleting = false;
             confirmDelete.disabled = cancelDelete.disabled = false;
         }
     });
+    async function readSyncResponse(response) {
+        const fallback = `Could not complete the sync request (HTTP ${response.status}). Please try again. If this continues, contact your administrator.`;
+        if (!(response.headers.get('content-type') || '').includes('application/json')) {
+            throw new Error(fallback);
+        }
+        try {
+            return await response.json();
+        } catch (error) {
+            throw new Error(fallback);
+        }
+    }
+    async function syncRepository(repo, button) {
+        button.disabled = true;
+        try {
+            const response = await fetch(`/api/repositories/${encodeURIComponent(repo.id)}/sync/`, {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'X-CSRFToken': document.querySelector('#delete-repository-form [name=csrfmiddlewaretoken]').value
+                }
+            });
+            const data = await readSyncResponse(response);
+            if (!response.ok && connectionErrorCodes.includes(data.error_code)) {
+                document.getElementById('drive-reconnect-description').textContent = data.error;
+                button.disabled = false;
+                const reconnectLink = document.getElementById('drive-reconnect-link');
+                const reconnectUrl = new URL(reconnectLink.href, window.location.origin);
+                reconnectUrl.searchParams.set('repository_id', repo.id);
+                reconnectLink.href = reconnectUrl.toString();
+                reconnectDialog.showModal();
+                return;
+            }
+            if (!response.ok) throw new Error(data.detail || data.error || 'Could not start sync.');
+            repo.latest_sync = data.result;
+            repo.sync_status = data.result?.status || 'QUEUED';
+            document.getElementById('sync-started-title').textContent = 'Sync queued';
+            document.getElementById('sync-started-message').textContent = 'Your sync request was accepted and will run in the background. Refresh your browser later to see updated repository data.';
+            syncStartedDialog.showModal();
+        } catch (error) {
+            showRepositoryError(error.message, 'Unable to sync repository');
+            button.disabled = false;
+        }
+    }
+
     async function loadRepositories() {
         try {
             const repositoriesOrgId = "{{ repositories_org_id|default:''|escapejs }}";
@@ -532,6 +807,9 @@ document.addEventListener('DOMContentLoaded', function () {
 
             repositories.forEach((repo, index) => {
                 const createdAt = new Date(repo.created_at).toLocaleString();
+                const lastSync = repo.last_sync_time
+                    ? new Date(repo.last_sync_time).toLocaleString()
+                    : '—';
 
                 const row = document.createElement('tr');
                 const addCell = (text) => {
@@ -558,17 +836,55 @@ document.addEventListener('DOMContentLoaded', function () {
 
                 addCell(repo.status || '');
                 addCell(createdAt);
+                addCell(lastSync);
 
                 const actionCell = document.createElement('td');
                 actionCell.style.textAlign = 'center';
 
-                const deleteBtn = document.createElement('button');
-                deleteBtn.type = 'button';
-                deleteBtn.className = 'delete-btn';
-                deleteBtn.textContent = 'Delete';
-
-                deleteBtn.addEventListener('click', () => previewDeletion(repo, deleteBtn));
-                actionCell.appendChild(deleteBtn);
+                const actions = document.createElement('details');
+                actions.className = 'repository-actions';
+                actions.innerHTML = `
+                    <summary title="Repository actions">
+                        <svg width="16" height="20" viewBox="0 0 16 20" fill="currentColor" aria-hidden="true">
+                            <circle cx="8" cy="4" r="1.5" />
+                            <circle cx="8" cy="10" r="1.5" />
+                            <circle cx="8" cy="16" r="1.5" />
+                        </svg>
+                    </summary>
+                    <div class="repository-action-menu">
+                        <button type="button" class="repository-sync-action">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M20 7a9 9 0 0 0-15-2L2 8m0-5v5h5M4 17a9 9 0 0 0 15 2l3-3m0 5v-5h-5" />
+                            </svg>
+                            Sync File
+                        </button>
+                        <button type="button" class="repository-delete-action">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+                            </svg>
+                            Delete
+                        </button>
+                    </div>
+                `;
+                const trigger = actions.querySelector('summary');
+                trigger.setAttribute('aria-label', `Actions for ${repo.repository_name || 'repository'}`);
+                trigger.addEventListener('click', () => closeActionMenus(actions));
+                actions.addEventListener('focusout', event => {
+                    if (!actions.contains(event.relatedTarget)) actions.open = false;
+                });
+                const deleteBtn = actions.querySelector('.repository-delete-action');
+                const syncBtn = actions.querySelector('.repository-sync-action');
+                syncBtn.addEventListener('click', () => {
+                    actions.open = false;
+                    trigger.focus();
+                    confirmSync(repo, syncBtn);
+                });
+                deleteBtn.addEventListener('click', () => {
+                    actions.open = false;
+                    trigger.focus();
+                    previewDeletion(repo, deleteBtn);
+                });
+                actionCell.appendChild(actions);
                 row.appendChild(actionCell);
 
                 tbody.appendChild(row);
@@ -577,7 +893,7 @@ document.addEventListener('DOMContentLoaded', function () {
             if (repositories.length === 0) {
                 tbody.innerHTML = `
                     <tr>
-                        <td colspan="5">No repositories found</td>
+                        <td colspan="6">No repositories found</td>
                     </tr>
                 `;
             }
@@ -585,11 +901,7 @@ document.addEventListener('DOMContentLoaded', function () {
         } catch (error) {
             console.error('Failed to fetch repositories:', error);
 
-            document.getElementById('repositories-body').innerHTML = `
-                <tr>
-                    <td colspan="5">Failed to load repositories</td>
-                </tr>
-            `;
+            showRepositoryError('Could not load repositories. Please refresh the page to try again.', 'Unable to load repositories');
         }
 
     }
