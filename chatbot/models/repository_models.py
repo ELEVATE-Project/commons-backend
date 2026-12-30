@@ -16,6 +16,11 @@ class Repository(models.Model):
     last_failed_sync = models.DateTimeField(null=True, blank=True)
     last_error_message = models.TextField(null=True, blank=True)
     total_resources = models.BigIntegerField(default=0)
+    # Each file the last import processed: name, size (bytes, or None when unknown), source_url, media_id (set
+    # when the file was saved) and reason (why it failed, or None when it was imported). A file the Vector service
+    # fails afterwards is listed with this name and size, as Media.name holds the extracted title. The reason is
+    # for developers; users are shown a message in its place. Each import replaces it.
+    import_files = models.JSONField(default=list, blank=True)
     org_id = models.BigIntegerField()
     org_name = models.CharField(max_length=255)
     created_by = models.ForeignKey('Profile', on_delete=models.SET_NULL, null=True, blank=True, related_name='created_repositories')

@@ -76,6 +76,24 @@ def _merge_extraction_result(item, ai_result):
     return item
 
 
+def _import_file_entry(result, file_name, file_size, file_url):
+    """
+    What the repository keeps about a file the import processed. The reason a file failed is kept as it was
+    raised, for developers; the repository listing shows users a message in its place
+    (chatbot.utils.repository_failures). A file that was imported has no reason.
+    """
+    return {
+        'name': file_name,
+        'size': file_size,
+        'source_url': file_url,
+        'media_id': result.get('media_id'),
+        'reason': (
+            None if result.get('success')
+            else (result.get('message') or '')[:CONSTANTS.MEDIA_FAILED_REASON_MAX_LENGTH]
+        ),
+    }
+
+
 def _format_item_for_save(item, organization_slug):
     filename = item.get('filename') or ''
     filename_base = os.path.splitext(filename)[0] if filename else ''
@@ -295,6 +313,7 @@ def process_google_drive_import(
         save_view = BatchMediaSaveView()
         save_view._source_doc_cache = {}
         processed_results = []
+        import_files = []
 
         for i, file_info in enumerate(all_files):
             result = process_drive_file(
@@ -304,6 +323,12 @@ def process_google_drive_import(
             )
             if not result.get('skipped'):
                 processed_results.append(result)
+                # The name, size and link the repository keeps for the file. Drive gives no size for
+                # native Google Docs/Sheets/Slides.
+                file_size = int(file_info.get('size') or 0) or None
+                file_url = (f"{CONSTANTS.HTTPS_PROTOCOL}{CONSTANTS.GOOGLE_DRIVE_HOSTNAME}"
+                            f"/file/d/{file_info['id']}/view?usp=sharing")
+                import_files.append(_import_file_entry(result, file_info['name'], file_size, file_url))
 
         success_count = sum(1 for result in processed_results if result.get('success'))
         failed_count = len(processed_results) - success_count
@@ -328,6 +353,7 @@ def process_google_drive_import(
             status=final_status,
             total_resources=len(all_files),
             error_message=error_message,
+            import_files=import_files,
             created_by=user_profile,
             updated_by=user_profile,
         )
