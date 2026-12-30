@@ -75,6 +75,26 @@ def _merge_extraction_result(item, ai_result):
     return item
 
 
+def _failed_file_entry(result, file_id, file_name, file_size, file_url):
+    """
+    What the repository keeps about a file the import failed on. The reason is kept as it was raised, for
+    developers; the repository listing shows users a message in its place (chatbot.utils.repository_failures).
+    """
+    return {
+        'name': file_name,
+        'size': file_size,
+        'source_file_id': file_id,
+        'source_url': file_url,
+        'reason': (result.get('message') or '')[:CONSTANTS.MEDIA_FAILED_REASON_MAX_LENGTH],
+        # A file with a Media row was saved, so it failed when it was handed to the Vector service
+        'stage': (
+            CONSTANTS.REPOSITORY_FAILURE_STAGE_INDEXING if result.get('media_id')
+            else CONSTANTS.REPOSITORY_FAILURE_STAGE_IMPORT
+        ),
+        'media_id': result.get('media_id'),
+    }
+
+
 def _format_item_for_save(item, organization_slug):
     filename = item.get('filename') or ''
     filename_base = os.path.splitext(filename)[0] if filename else ''
@@ -279,6 +299,8 @@ def process_google_drive_import(
     save_view = BatchMediaSaveView()
     save_view._source_doc_cache = {}
     processed_results = []
+    failed_files = []
+    imported_files = {}
 
     for i, file_info in enumerate(all_files):
         file_id = file_info['id']
@@ -297,13 +319,17 @@ def process_google_drive_import(
                 )
                 continue
 
+        # The size the repository keeps for the file: Drive's, or the downloaded one when Drive gives none
+        recorded_size = None
         try:
             # Drive gives the size before download; native Google Docs/Sheets/Slides have none
             file_size = int(file_info.get('size') or 0)
+            recorded_size = file_size or None
             if file_size > MAX_UPLOAD_FILE_SIZE_MB * 1024 * 1024:
                 raise ValueError(
                     f"File size ({file_size / (1024 * 1024):.2f} MB) exceeds the {MAX_UPLOAD_FILE_SIZE_MB} MB limit")
             metadata, content = download_drive_file(service, file_id)
+            recorded_size = len(content)
             file_url = metadata.get('webViewLink') or file_url
             original_mime_type = metadata.get('mimeType', '')
             exported_mime_type = {
@@ -402,14 +428,20 @@ def process_google_drive_import(
                 bypass_similarity=False,
             )
             processed_results.append(result)
+            if result.get('media_id'):
+                imported_files[str(result['media_id'])] = {'name': original_name, 'size': recorded_size}
+            if not result.get('success'):
+                failed_files.append(_failed_file_entry(result, file_id, original_name, recorded_size, file_url))
         except Exception as exc:
-            processed_results.append({
+            result = {
                 'success': False,
                 'filename': original_name,
                 'message': str(exc),
                 'file_index': i,
                 'session_id': session_id,
-            })
+            }
+            processed_results.append(result)
+            failed_files.append(_failed_file_entry(result, file_id, original_name, recorded_size, file_url))
 
     success_count = sum(1 for result in processed_results if result.get('success'))
     failed_count = len(processed_results) - success_count
@@ -434,6 +466,8 @@ def process_google_drive_import(
         status=final_status,
         total_resources=len(all_files),
         error_message=error_message,
+        failed_files=failed_files,
+        imported_files=imported_files,
         created_by=user_profile,
         updated_by=user_profile,
     )

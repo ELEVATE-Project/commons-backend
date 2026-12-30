@@ -325,3 +325,26 @@ class RepositoryDetailView(RepositoryListView):
             'message': 'Repository and its imported files deleted successfully.',
             'result': {'id': repository_id, 'deleted_files': deleted_count},
         })
+
+
+class RepositoryFailedFilesView(RepositoryListView):
+    """
+    The files a PARTIAL repository's last import failed on, with a message for users for each, and the
+    listing's access scope. A repository with any other status gets 409.
+    """
+    http_method_names = ['get', 'head', 'options']
+
+    def get(self, request, *args, **kwargs):
+        import chatbot.constants.dialogue_messages as MESSAGES
+        from chatbot.utils.repository_failures import repository_failed_files
+        repository = self.get_object()
+        if repository.status != CONSTANTS.PARTIAL:
+            return Response(
+                {'error': MESSAGES.REPOSITORY_FAILED_FILES_NOT_PARTIAL_MESSAGE},
+                status=status.HTTP_409_CONFLICT,
+            )
+        files = repository_failed_files(repository)
+        return Response({
+            'message': 'Repository failed files fetched successfully.',
+            'result': {'data': files, 'count': len(files)},
+        })
