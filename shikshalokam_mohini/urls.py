@@ -41,17 +41,13 @@ urlpatterns = [
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 
-# Serve local static assets (e.g. support/SOP documents) directly from disk,
-# independent of STORAGE_CLOUD_PROVIDER/collectstatic, since no reverse proxy
-# or whitenoise is configured in front of this service.
-# Note: settings.BASE_DIR resolves one directory too high relative to this
-# project's actual root (it's computed with an extra dirname() call), so the
-# project root is derived from this file's own location instead.
+# Serve local static assets (e.g. support/SOP documents, portal icons) directly
+
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 urlpatterns += [
     re_path(
         r'^static/(?P<path>.*)$',
         serve_static,
-        {'document_root': os.path.join(_PROJECT_ROOT, 'static')},
+        {'document_root': os.path.join(_PROJECT_ROOT, 'chatbot', 'static')},
     ),
 ]
