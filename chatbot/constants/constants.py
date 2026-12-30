@@ -5,10 +5,6 @@ COMPLETED = 'COMPLETED'
 FAILED = 'FAILED'
 # Repository import status when some files of the import failed and the rest succeeded.
 PARTIAL = 'PARTIAL'
-# Where a file of a repository import failed, as kept in Repository.failed_files: IMPORT before it was saved
-# (download, size check, extraction or save), INDEXING once it was saved and handed to the Vector service.
-REPOSITORY_FAILURE_STAGE_IMPORT = 'IMPORT'
-REPOSITORY_FAILURE_STAGE_INDEXING = 'INDEXING'
 REPOSITORY_LISTING_MAX_PAGE_SIZE = 100
 GOOGLE_DRIVE_DOWNLOAD_URL_PREFIX = 'https://drive.google.com/uc?export=download&id='
 FILE_NOT_FOUND = 'NOT_FOUND'
