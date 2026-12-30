@@ -1,7 +1,7 @@
 """
 The files a PARTIAL repository import failed on, as the repository listing shows them. A failure reason is kept
-for developers (in Repository.failed_files and Media.failed_reason) and is never shown to users: each is shown as
-the message for users of the first rule its reason matches, or as the message for the stage it failed at.
+for developers (in Repository.import_files and Media.failed_reason) and is never shown to users: each is shown as
+the message for users of the first rule its reason matches, or as a message for where the file failed.
 """
 import re
 
@@ -44,37 +44,35 @@ _FAILURE_RULES = tuple(
     )
 )
 
-_STAGE_MESSAGES = {
-    CONSTANTS.REPOSITORY_FAILURE_STAGE_IMPORT: MESSAGES.REPOSITORY_FILE_IMPORT_FAILED_MESSAGE,
-    CONSTANTS.REPOSITORY_FAILURE_STAGE_INDEXING: MESSAGES.REPOSITORY_FILE_INDEXING_FAILED_MESSAGE,
-}
 
-
-def failure_message(reason, stage):
-    """The message users are shown for a file that failed with reason at stage."""
+def failure_message(reason, saved):
+    """
+    The message users are shown for a file that failed with reason: saved says whether the file was saved
+    (has a Media row), so failed when it was handed to the Vector service.
+    """
     reason = (reason or '').strip()
     for pattern, message in _FAILURE_RULES:
         match = pattern.search(reason)
         if match:
             return message.format(**{key: value.strip() for key, value in match.groupdict().items()})
-    return _STAGE_MESSAGES.get(stage, MESSAGES.REPOSITORY_FILE_IMPORT_FAILED_MESSAGE)
+    return MESSAGES.REPOSITORY_FILE_INDEXING_FAILED_MESSAGE if saved else MESSAGES.REPOSITORY_FILE_IMPORT_FAILED_MESSAGE
 
 
-def _listed_file(name, size, source_url, stage, reason):
+def _listed_file(name, size, source_url, reason, saved):
     """A failed file as the listing gets it: its size is in bytes, or None when it is not known."""
     return {
         'name': name,
         'size': size,
         'source_url': source_url,
-        'reason': failure_message(reason, stage),
+        'reason': failure_message(reason, saved),
     }
 
 
 def repository_failed_files(repository):
     """
-    The files the repository's last import failed on: those the import recorded in failed_files, then those the
-    Vector service reported FAILED after the import ended, which is how a COMPLETED import becomes PARTIAL.
-    A file is listed once; when the Vector service gave a reason for a recorded file, its reason is used.
+    The files the repository's last import failed on, in the order it processed them: each it could not import,
+    and each the Vector service reported FAILED afterwards (which is how a COMPLETED import becomes PARTIAL), with
+    the Vector service's reason when it gave one. Then the repository's other FAILED files, under their titles.
     Only files saved directly in the repository count, as in roll_up_repository_indexing_failures.
     """
     from chatbot.models.media_models import Media
@@ -87,22 +85,16 @@ def repository_failed_files(repository):
     }
 
     files = []
-    for entry in repository.failed_files or []:
-        reason, stage = entry.get('reason'), entry.get('stage')
+    for entry in repository.import_files or []:
         media = failed_media.pop(entry.get('media_id'), None)
-        if media and media['failed_reason']:
-            reason, stage = media['failed_reason'], CONSTANTS.REPOSITORY_FAILURE_STAGE_INDEXING
-        files.append(_listed_file(entry.get('name'), entry.get('size'), entry.get('source_url'), stage, reason))
-
-    # Imports before imported_files was kept recorded neither name nor size: the file's title is shown
-    imported_files = repository.imported_files or {}
-    for media in failed_media.values():
-        imported = imported_files.get(str(media['id'])) or {}
+        if media is None and entry.get('reason') is None:
+            continue  # imported, and not reported FAILED since
+        reason = (media and media['failed_reason']) or entry.get('reason')
         files.append(_listed_file(
-            imported.get('name') or media['name'],
-            imported.get('size'),
-            media['url'],
-            CONSTANTS.REPOSITORY_FAILURE_STAGE_INDEXING,
-            media['failed_reason'],
+            entry.get('name'), entry.get('size'), entry.get('source_url'), reason, saved=bool(entry.get('media_id')),
         ))
+
+    # Imports before import_files was kept recorded neither name nor size: the file's title is shown
+    for media in failed_media.values():
+        files.append(_listed_file(media['name'], None, media['url'], media['failed_reason'], saved=True))
     return files
