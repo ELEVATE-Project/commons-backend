@@ -1,5 +1,8 @@
+import time
+
 from rapidfuzz import process, fuzz
 from chatbot.cron_tasks.telangana_ptm_pilot.normalize import normalize_text
+from chatbot.utils.tracing.langfuse_client import leaf_span
 
 HIGH_CONFIDENCE = 85
 LOW_CONFIDENCE = 60
@@ -17,10 +20,11 @@ def _find_duplicates(schools: list[dict]) -> set[str]:
 
 
 class FuzzyMatcher:
-    def __init__(self, schools: list[dict]):
+    def __init__(self, schools: list[dict], company_id=None):
         self._schools = schools
         self._duplicates = _find_duplicates(schools)
         self._choices = [normalize_text(s["school_name"]) for s in schools]
+        self._company_id = company_id
 
     def _best_match(self, query: str) -> tuple[dict | None, float]:
         if not query:
@@ -39,16 +43,46 @@ class FuzzyMatcher:
 
     def match(self, message: str, translated: str = "") -> tuple[dict | None, float, str]:
         """Returns (school_row | None, score, method_label)."""
-        best_school, best_score = None, 0.0
+        started_at = time.monotonic()
+        with leaf_span(
+            'fuzzy_match.lookup',
+            input={'query': message},
+            metadata={'company_id': self._company_id},
+        ) as span:
+            best_school, best_score = None, 0.0
 
-        for text in (message, translated):
-            query = normalize_text(text)
-            school, score = self._best_match(query)
-            if score > best_score:
-                best_school, best_score = school, score
+            for text in (message, translated):
+                query = normalize_text(text)
+                school, score = self._best_match(query)
+                if score > best_score:
+                    best_school, best_score = school, score
 
-        if best_school is None:
-            return None, 0.0, "FUZZY_LOW"
+            if best_school is None:
+                method = "FUZZY_LOW"
+                if span:
+                    span.update(
+                        output={'matched_value': None, 'method': method},
+                        metadata={
+                            'latency_ms': round((time.monotonic() - started_at) * 1000, 1),
+                            'company_id': self._company_id,
+                        },
+                    )
+                    span.score(name='fuzzy_confidence', value=0.0, data_type='NUMERIC', comment=f'method={method}')
+                return None, 0.0, method
 
-        method = "FUZZY_HIGH" if best_score >= HIGH_CONFIDENCE else "FUZZY_LOW"
-        return best_school, best_score, method
+            method = "FUZZY_HIGH" if best_score >= HIGH_CONFIDENCE else "FUZZY_LOW"
+            if span:
+                span.update(
+                    output={'matched_value': best_school.get('school_name'), 'method': method},
+                    metadata={
+                        'latency_ms': round((time.monotonic() - started_at) * 1000, 1),
+                        'company_id': self._company_id,
+                    },
+                )
+                span.score(
+                    name='fuzzy_confidence',
+                    value=round(best_score / 100, 3),
+                    data_type='NUMERIC',
+                    comment=f'method={method}',
+                )
+            return best_school, best_score, method

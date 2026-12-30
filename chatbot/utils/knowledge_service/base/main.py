@@ -2,9 +2,11 @@
 
 import json
 import logging
+import time
 from typing import Dict, Any
 from chatbot.utils.knowledge_service.extractor.document_extractor import DocumentExtractor
 from chatbot.utils.knowledge_service.base.extraction_config import parse_extractor_config
+from chatbot.utils.tracing.langfuse_client import leaf_span
 
 logger = logging.getLogger('django')
 
@@ -90,10 +92,34 @@ def extract_tags_from_document_file(file, company_bot, file_extension, other_dat
         # Create extractor instance
         extractor = DocumentExtractor(**extractor_config)
 
-        # Extract both limited and comprehensive content
-        document_text, extracted_images, comprehensive_text_for_urls, media_type = extractor.extract_text_from_file(
-            file, file_extension
-        )
+        filename = (other_data or {}).get('original_filename') or getattr(file, 'name', None) or 'unknown'
+        repository_id = (other_data or {}).get('repository_id')
+        company_id = getattr(company_bot, 'company_id', None) if company_bot else None
+        company_bot_id = getattr(company_bot, 'id', None) if company_bot else None
+
+        started_at = time.monotonic()
+        with leaf_span('extraction.parse', input={'filename': filename}) as extraction_span:
+            # Extract both limited and comprehensive content
+            document_text, extracted_images, comprehensive_text_for_urls, media_type, extraction_stats = (
+                extractor.extract_text_from_file(file, file_extension)
+            )
+            extraction_time_ms = (time.monotonic() - started_at) * 1000
+
+            if extraction_span:
+                extraction_span.update(
+                    output={'char_count': len(document_text or '')},
+                    metadata={
+                        'extraction_method': extraction_stats.get('extraction_method'),
+                        'pages_total': extraction_stats.get('pages_total'),
+                        'pages_with_ocr': extraction_stats.get('pages_with_ocr'),
+                        'ocr_page_numbers': extraction_stats.get('ocr_page_numbers'),
+                        'extraction_time_ms': round(extraction_time_ms, 1),
+                        'file_size_bytes': file_size,
+                        'repository_id': repository_id,
+                        'company_id': company_id,
+                        'company_bot_id': company_bot_id,
+                    },
+                )
 
         if not document_text:
             return default_response

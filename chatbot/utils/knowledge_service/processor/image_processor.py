@@ -240,17 +240,17 @@ class ImageProcessor:
             logger.error(f"Error extracting images from DOCX: {e}")
             return []
 
-    def perform_ocr_on_pdf(self, content_bytes: bytes) -> str:
+    def perform_ocr_on_pdf(self, content_bytes: bytes) -> tuple:
         """Perform OCR on scanned PDF pages
 
         Args:
             content_bytes: PDF file content as bytes
 
         Returns:
-            Extracted text from OCR
+            Tuple of (extracted OCR text, list of 1-based page numbers that were OCR'd)
         """
         if not self.enable_ocr or not HAS_PYMUPDF:
-            return ""
+            return "", []
 
         try:
             with tempfile.NamedTemporaryFile(delete=False, suffix='.pdf') as temp_file:
@@ -260,6 +260,7 @@ class ImageProcessor:
             try:
                 doc = fitz.open(temp_file_path)
                 ocr_text_parts = []
+                ocr_page_numbers = []
 
                 for page_num in range(min(10, len(doc))):
                     page = doc.load_page(page_num)
@@ -279,11 +280,12 @@ class ImageProcessor:
 
                     if ocr_text.strip():
                         ocr_text_parts.append(f"[Page {page_num + 1} - OCR]\n{ocr_text}")
+                        ocr_page_numbers.append(page_num + 1)
 
                     pix = None
 
                 doc.close()
-                return '\n\n'.join(ocr_text_parts)
+                return '\n\n'.join(ocr_text_parts), ocr_page_numbers
 
             finally:
                 if os.path.exists(temp_file_path):
@@ -291,4 +293,4 @@ class ImageProcessor:
 
         except Exception as e:
             logger.error(f"Error performing OCR: {e}")
-            return ""
+            return "", []

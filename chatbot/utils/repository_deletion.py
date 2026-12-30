@@ -24,6 +24,8 @@ def repository_files(repository):
 
     if repository.status.upper() in ('IN-PROGRESS', 'STARTED', 'PENDING', 'QUEUED'):
         raise RepositoryConflict()
+    if repository.syncs.filter(status__in=constants.REPOSITORY_SYNC_ACTIVE_STATUSES).exists():
+        raise RepositoryConflict()
     if repository.provider_type != constants.GOOGLE_DRIVE:
         raise RepositoryConflict('Only Google Drive repository deletion is supported.')
 
@@ -38,7 +40,8 @@ def repository_files(repository):
 
 
 @transaction.atomic
-def delete_repository(repository, files):
+def delete_repository_media(files):
+    """Remove a media subtree only after successful vector and asset cleanup."""
     from chatbot.celery_tasks.knowledge_service.media_tasks import delete_from_vector_db
 
     # Wait for vector writers and keep queued writers blocked until the rows
@@ -65,7 +68,24 @@ def delete_repository(repository, files):
     token = cleaned_media_ids.set(frozenset(item.pk for item in media))
     try:
         files.delete()
-        repository.delete()
     finally:
         cleaned_media_ids.reset(token)
     return len(media)
+
+
+@transaction.atomic
+def delete_repository(repository, files):
+    count = delete_repository_media(files)
+    repository.delete()
+    return count
+
+
+def media_subtree(root_ids):
+    from chatbot.models import Media
+
+    ids = set(root_ids)
+    frontier = ids.copy()
+    while frontier:
+        frontier = set(Media.objects.filter(parent_id__in=frontier).values_list('pk', flat=True)) - ids
+        ids.update(frontier)
+    return Media.objects.filter(pk__in=ids)

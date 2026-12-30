@@ -212,7 +212,7 @@ def retry_if_result_none(result):
 def handle_bedrock_model(
         company_bot, system_prompt=None, messages=None, max_token=None, temperature=None, top_p=None,
         model_name=None, region_name='us-west-2', tools=None, is_json_response=False, aws_key=None,
-        aws_secret_key=None, stop_sequences=None
+        aws_secret_key=None, stop_sequences=None, usage_callback=None
 ):
     # Support company_bot as either dict or model instance
     if isinstance(company_bot, dict):
@@ -310,6 +310,7 @@ def handle_bedrock_model(
             pricing = get_pricing_from_company_bot(
                 company_bot=company_bot, model_id=model_id
             )
+            input_cost = output_cost = total_cost = None
             if pricing:
                 input_cost = (input_tokens / 1000) * pricing['input']
                 output_cost = (output_tokens / 1000) * pricing['output']
@@ -324,6 +325,20 @@ def handle_bedrock_model(
             else:
                 logger.info('💵 No pricing data configured in company_bot.other_params')
                 print('💵 No pricing data configured in company_bot.other_params')
+
+            if usage_callback:
+                try:
+                    usage_callback({
+                        'model_id': model_id,
+                        'input_tokens': input_tokens,
+                        'output_tokens': output_tokens,
+                        'total_tokens': total_tokens,
+                        'input_cost': input_cost,
+                        'output_cost': output_cost,
+                        'total_cost': total_cost,
+                    })
+                except Exception as callback_exc:
+                    logger.error(f'usage_callback failed: {callback_exc}')
 
             # Log additional metrics if available
             if 'stopReason' in response.get('stopReason', ''):

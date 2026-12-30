@@ -1,3 +1,4 @@
+NO_COMPANY_BOT_FOR_DRIVE_IMPORT_MESSAGE = 'No company bot available for Google Drive import.'
 EMPTY_DRIVE_FOLDER_MESSAGE = 'This Google Drive Folder is Empty!'
 NOT_PUBLIC_DRIVE_FOLDER_MESSAGE = 'This Google Drive Folder is not public!'
 DRIVE_IMPORT_ALL_FAILED_MESSAGE = 'All files failed to import.'

@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ('chatbot', '0098_media_file_blank'),
+        ('chatbot', '0100_repository_syncs'),
     ]
 
     # The files the last import of a repository failed on, listed from the repository listing, and the

@@ -11,6 +11,7 @@ from chatbot.models import CompanyBot, FileTypeChoices, Profile
 from chatbot.utils.knowledge_service.auto_tag_utils import TagProcessor
 from chatbot.utils.knowledge_service.base.extraction_config import MAX_UPLOAD_FILE_SIZE_MB
 from chatbot.utils.knowledge_service.cache_manager import CacheManager
+from chatbot.utils.tracing.langfuse_client import leaf_span, stage_trace, update_trace_output
 from chatbot.views.Media.save_views import BatchMediaSaveView
 import chatbot.constants.constants as CONSTANTS
 import chatbot.constants.dialogue_messages as MESSAGES
@@ -138,15 +139,14 @@ def _format_item_for_save(item, organization_slug):
 def process_google_drive_import(
     *,
     session_id,
-    credentials_data,
     folder_url,
     folder_id,
     company_id=None,
     company_bot_id=None,
     profile_id=None,
     repository_id=None,
+    user_id=None,
 ):
-    from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
     from googleapiclient.errors import HttpError
 
@@ -169,174 +169,270 @@ def process_google_drive_import(
         'session_id': session_id,
     })
 
-    try:
-        credentials = Credentials(**credentials_data)
-        service = build('drive', 'v3', credentials=credentials)
-    except Exception as exc:
-        message = f'Failed to initialize Google Drive client: {exc}'
+    with stage_trace(
+        'google_drive_import',
+        session_id=str(repository_id) if repository_id else session_id,
+        user_id=str(profile_id) if profile_id else None,
+        metadata={
+            'folder_url': folder_url,
+            'folder_id': folder_id,
+            'company_id': company_id,
+            'repository_id': repository_id,
+        },
+        input={'folder_url': folder_url, 'folder_id': folder_id},
+    ) as stage_span:
+        try:
+            if repository_id:
+                from chatbot.utils.repository_tokens import load_repository_credentials
+                credentials = load_repository_credentials(repository_id, user_id=user_id)
+            else:
+                raise ValueError('Google Drive credentials are unavailable.')
+            service = build('drive', 'v3', credentials=credentials)
+        except Exception as exc:
+            message = f'Failed to initialize Google Drive client: {exc}'
+            _set_import_status(session_id, {
+                'status': CONSTANTS.FAILED,
+                'message': message,
+                'session_id': session_id,
+            })
+            return {
+                'session_id': session_id,
+                'repository_id': repository_id,
+                'successful': 0,
+                'failed': 0,
+                'error': message,
+            }
+        company = resolve_company_from_import(company_id)
+        company_bot = CompanyBot.objects.filter(id=company_bot_id).first() if company_bot_id else None
+        if not company_bot and company:
+            company_bot = CompanyBot.objects.filter(company=company, route='/tag_extractor').first()
+        company_bot = company_bot or get_default_extraction_bot()
+        user_profile = Profile.objects.filter(id=profile_id).first() if profile_id else None
+
+        if not company_bot:
+            _set_import_status(session_id, {
+                'status': CONSTANTS.FAILED,
+                'message': MESSAGES.NO_COMPANY_BOT_FOR_DRIVE_IMPORT_MESSAGE,
+                'session_id': session_id,
+            })
+            if repository_id:
+                upsert_repository_from_drive_import(
+                    folder_url=folder_url,
+                    folder_meta={'id': folder_id},
+                    company=company,
+                    repository_id=repository_id,
+                    status=CONSTANTS.FAILED,
+                    total_resources=0,
+                    error_message=MESSAGES.NO_COMPANY_BOT_FOR_DRIVE_IMPORT_MESSAGE,
+                    created_by=user_profile,
+                    updated_by=user_profile,
+                )
+            return
+
+        try:
+            folder_meta = service.files().get(
+                fileId=folder_id,
+                fields="id, name, mimeType, permissions"
+            ).execute()
+            if not is_drive_file_public(folder_id, folder_meta):
+                _set_import_status(session_id, {
+                    'status': CONSTANTS.FAILED,
+                    'message': MESSAGES.NOT_PUBLIC_DRIVE_FOLDER_MESSAGE,
+                    'session_id': session_id,
+                })
+                # A non-public folder must not leave a repository row behind; remove
+                # the IN-PROGRESS row created when the import was queued.
+                if repository_id:
+                    Repository.objects.filter(id=repository_id).delete()
+                return
+        except HttpError as exc:
+            # Drive answers 404 both for ids that don't exist and for folders the
+            # user has no access to; a private folder must report as not public.
+            if probe_drive_item_access(folder_id) == CONSTANTS.DRIVE_ACCESS_PRIVATE:
+                _set_import_status(session_id, {
+                    'status': CONSTANTS.FAILED,
+                    'message': MESSAGES.NOT_PUBLIC_DRIVE_FOLDER_MESSAGE,
+                    'session_id': session_id,
+                })
+                # A non-public folder must not leave a repository row behind; remove
+                # the IN-PROGRESS row created when the import was queued.
+                if repository_id:
+                    Repository.objects.filter(id=repository_id).delete()
+                return
+            _set_import_status(session_id, {
+                'status': CONSTANTS.FAILED,
+                'message': f'Failed to read Google Drive folder: {exc}',
+                'session_id': session_id,
+            })
+            if repository_id:
+                upsert_repository_from_drive_import(
+                    folder_url=folder_url,
+                    folder_meta={'id': folder_id},
+                    company=company,
+                    repository_id=repository_id,
+                    status=CONSTANTS.FAILED,
+                    total_resources=0,
+                    error_message=f'Failed to read Google Drive folder: {exc}',
+                    created_by=user_profile,
+                    updated_by=user_profile,
+                )
+            return
+
+        try:
+            all_files = get_all_files_in_folder(service, folder_id)
+        except HttpError as exc:
+            _set_import_status(session_id, {
+                'status': CONSTANTS.FAILED,
+                'message': f'Failed to read Google Drive folder: {exc}',
+                'session_id': session_id,
+            })
+            if repository_id:
+                upsert_repository_from_drive_import(
+                    folder_url=folder_url,
+                    folder_meta=folder_meta,
+                    company=company,
+                    repository_id=repository_id,
+                    status=CONSTANTS.FAILED,
+                    total_resources=0,
+                    error_message=f'Failed to read Google Drive folder: {exc}',
+                    created_by=user_profile,
+                    updated_by=user_profile,
+                )
+            return
+
+        if not all_files:
+            _set_import_status(session_id, {
+                'status': CONSTANTS.FAILED,
+                'message': MESSAGES.EMPTY_DRIVE_FOLDER_MESSAGE,
+                'session_id': session_id,
+            })
+            # An empty folder must not leave a repository row behind; remove the
+            # IN-PROGRESS row created when the import was queued.
+            if repository_id:
+                Repository.objects.filter(id=repository_id).delete()
+            return
+
+        save_view = BatchMediaSaveView()
+        save_view._source_doc_cache = {}
+        processed_results = []
+        failed_files = []
+        imported_files = {}
+
+        for i, file_info in enumerate(all_files):
+            result = process_drive_file(
+                file_info=file_info, service=service, company=company, company_bot=company_bot,
+                user_profile=user_profile, repository_id=repository_id, folder_url=folder_url,
+                session_id=session_id, save_view=save_view, i=i,
+            )
+            if not result.get('skipped'):
+                processed_results.append(result)
+                # The name, size and link the repository keeps for the file. Drive gives no size for
+                # native Google Docs/Sheets/Slides.
+                file_id, file_name = file_info['id'], file_info['name']
+                file_size = int(file_info.get('size') or 0) or None
+                file_url = f"{CONSTANTS.HTTPS_PROTOCOL}{CONSTANTS.GOOGLE_DRIVE_HOSTNAME}/file/d/{file_id}/view?usp=sharing"
+                if result.get('media_id'):
+                    imported_files[str(result['media_id'])] = {'name': file_name, 'size': file_size}
+                if not result.get('success'):
+                    failed_files.append(_failed_file_entry(result, file_id, file_name, file_size, file_url))
+
+        success_count = sum(1 for result in processed_results if result.get('success'))
+        failed_count = len(processed_results) - success_count
+        # Unsupported files were skipped before processing, so they never count as failed.
+        if not success_count:
+            final_status = CONSTANTS.FAILED
+            error_message = MESSAGES.DRIVE_IMPORT_ALL_FAILED_MESSAGE
+        elif failed_count:
+            final_status = CONSTANTS.PARTIAL
+            error_message = MESSAGES.DRIVE_IMPORT_PARTIAL_MESSAGE.format(
+                failed_count=failed_count, total_count=len(processed_results)
+            )
+        else:
+            final_status = CONSTANTS.COMPLETED
+            error_message = None
+
+        repository = upsert_repository_from_drive_import(
+            folder_url=folder_url,
+            folder_meta=folder_meta,
+            company=company,
+            repository_id=repository_id,
+            status=final_status,
+            total_resources=len(all_files),
+            error_message=error_message,
+            failed_files=failed_files,
+            imported_files=imported_files,
+            created_by=user_profile,
+            updated_by=user_profile,
+        )
+        if repository:
+            # Link the saved files to the repository, so an indexing failure reported later rolls up to it
+            media_ids = [result['media_id'] for result in processed_results if result.get('media_id')]
+            Media.objects.filter(id__in=media_ids).update(repository=repository)
+            # Counts the indexing failures the Vector service reported while the import was running
+            final_status = roll_up_repository_indexing_failures(repository.id) or final_status
+
         _set_import_status(session_id, {
-            'status': CONSTANTS.FAILED,
-            'message': message,
+            'status': final_status,
+            'message': f'Google Drive import finished. {success_count} succeeded, {failed_count} failed.',
             'session_id': session_id,
+            'repository_id': str(repository.id) if repository else None,
+            'results': processed_results,
         })
+
+        update_trace_output({
+            'status': final_status,
+            'successful': success_count,
+            'failed': failed_count,
+            'repository_id': str(repository.id) if repository else None,
+        })
+
         return {
             'session_id': session_id,
-            'repository_id': repository_id,
-            'successful': 0,
-            'failed': 0,
-            'error': message,
+            'repository_id': str(repository.id) if repository else None,
+            'successful': success_count,
+            'failed': failed_count,
         }
-    company = resolve_company_from_import(company_id)
-    company_bot = CompanyBot.objects.filter(id=company_bot_id).first() if company_bot_id else None
-    if not company_bot and company:
-        company_bot = CompanyBot.objects.filter(company=company, route='/tag_extractor').first()
-    company_bot = company_bot or get_default_extraction_bot()
-    user_profile = Profile.objects.filter(id=profile_id).first() if profile_id else None
 
-    if not company_bot:
-        _set_import_status(session_id, {
-            'status': CONSTANTS.FAILED,
-            'message': 'No company bot available for Google Drive import.',
-            'session_id': session_id,
-        })
-        if repository_id:
-            upsert_repository_from_drive_import(
-                folder_url=folder_url,
-                folder_meta={'id': folder_id},
-                company=company,
-                repository_id=repository_id,
-                status=CONSTANTS.FAILED,
-                total_resources=0,
-                error_message='No company bot available for Google Drive import.',
-                created_by=user_profile,
-                updated_by=user_profile,
+
+def process_drive_file(*, file_info, service, company, company_bot, user_profile,
+                       repository_id, folder_url, session_id, save_view, i=0,
+                       existing_media_id=None):
+    """Use the same download, AI extraction, and persistence flow for import and sync."""
+    from chatbot.views.Media.google_drive_integration import download_drive_file
+
+    file_id = file_info['id']
+    original_name = file_info['name']
+    file_url = f"{CONSTANTS.HTTPS_PROTOCOL}{CONSTANTS.GOOGLE_DRIVE_HOSTNAME}/file/d/{file_id}/view?usp=sharing"
+
+    # Skip clearly unsupported files before downloading them. Extensionless
+    # files (e.g. native Google Docs) pass here and are re-checked after the
+    # export MIME type is known below.
+    if '.' in original_name:
+        prelim_ext = original_name.rsplit('.', 1)[-1].lower()
+        if not FileTypeChoices.is_valid_extension(prelim_ext):
+            print(
+                f"[DriveImport] Ignoring unsupported file '{original_name}' "
+                f"(extension: '{prelim_ext}')"
             )
-        return
+            return {'success': True, 'skipped': True}
 
-    try:
-        folder_meta = service.files().get(
-            fileId=folder_id,
-            fields="id, name, mimeType, permissions"
-        ).execute()
-        if not is_drive_file_public(folder_id, folder_meta):
-            _set_import_status(session_id, {
-                'status': CONSTANTS.FAILED,
-                'message': MESSAGES.NOT_PUBLIC_DRIVE_FOLDER_MESSAGE,
-                'session_id': session_id,
-            })
-            # A non-public folder must not leave a repository row behind; remove
-            # the IN-PROGRESS row created when the import was queued.
-            if repository_id:
-                Repository.objects.filter(id=repository_id).delete()
-            return
-    except HttpError as exc:
-        # Drive answers 404 both for ids that don't exist and for folders the
-        # user has no access to; a private folder must report as not public.
-        if probe_drive_item_access(folder_id) == CONSTANTS.DRIVE_ACCESS_PRIVATE:
-            _set_import_status(session_id, {
-                'status': CONSTANTS.FAILED,
-                'message': MESSAGES.NOT_PUBLIC_DRIVE_FOLDER_MESSAGE,
-                'session_id': session_id,
-            })
-            # A non-public folder must not leave a repository row behind; remove
-            # the IN-PROGRESS row created when the import was queued.
-            if repository_id:
-                Repository.objects.filter(id=repository_id).delete()
-            return
-        _set_import_status(session_id, {
-            'status': CONSTANTS.FAILED,
-            'message': f'Failed to read Google Drive folder: {exc}',
-            'session_id': session_id,
-        })
-        if repository_id:
-            upsert_repository_from_drive_import(
-                folder_url=folder_url,
-                folder_meta={'id': folder_id},
-                company=company,
-                repository_id=repository_id,
-                status=CONSTANTS.FAILED,
-                total_resources=0,
-                error_message=f'Failed to read Google Drive folder: {exc}',
-                created_by=user_profile,
-                updated_by=user_profile,
-            )
-        return
-
-    try:
-        all_files = get_all_files_in_folder(service, folder_id)
-    except HttpError as exc:
-        _set_import_status(session_id, {
-            'status': CONSTANTS.FAILED,
-            'message': f'Failed to read Google Drive folder: {exc}',
-            'session_id': session_id,
-        })
-        if repository_id:
-            upsert_repository_from_drive_import(
-                folder_url=folder_url,
-                folder_meta=folder_meta,
-                company=company,
-                repository_id=repository_id,
-                status=CONSTANTS.FAILED,
-                total_resources=0,
-                error_message=f'Failed to read Google Drive folder: {exc}',
-                created_by=user_profile,
-                updated_by=user_profile,
-            )
-        return
-
-    if not all_files:
-        _set_import_status(session_id, {
-            'status': CONSTANTS.FAILED,
-            'message': MESSAGES.EMPTY_DRIVE_FOLDER_MESSAGE,
-            'session_id': session_id,
-        })
-        # An empty folder must not leave a repository row behind; remove the
-        # IN-PROGRESS row created when the import was queued.
-        if repository_id:
-            Repository.objects.filter(id=repository_id).delete()
-        return
-
-    save_view = BatchMediaSaveView()
-    save_view._source_doc_cache = {}
-    processed_results = []
-    failed_files = []
-    imported_files = {}
-
-    for i, file_info in enumerate(all_files):
-        file_id = file_info['id']
-        original_name = file_info['name']
-        file_url = f"{CONSTANTS.HTTPS_PROTOCOL}{CONSTANTS.GOOGLE_DRIVE_HOSTNAME}/file/d/{file_id}/view?usp=sharing"
-
-        # Skip clearly unsupported files before downloading them. Extensionless
-        # files (e.g. native Google Docs) pass here and are re-checked after the
-        # export MIME type is known below.
-        if '.' in original_name:
-            prelim_ext = original_name.rsplit('.', 1)[-1].lower()
-            if not FileTypeChoices.is_valid_extension(prelim_ext):
-                print(
-                    f"[DriveImport] Ignoring unsupported file '{original_name}' "
-                    f"(extension: '{prelim_ext}')"
-                )
-                continue
-
-        # The size the repository keeps for the file: Drive's, or the downloaded one when Drive gives none
-        recorded_size = None
+    tmp_path = None
+    with leaf_span(
+        f'process_file:{file_id} {original_name}',
+        input={'file_id': file_id, 'file_name': original_name},
+    ) as file_span:
         try:
             # Drive gives the size before download; native Google Docs/Sheets/Slides have none
             file_size = int(file_info.get('size') or 0)
-            recorded_size = file_size or None
             if file_size > MAX_UPLOAD_FILE_SIZE_MB * 1024 * 1024:
                 raise ValueError(
-                    f"File size ({file_size / (1024 * 1024):.2f} MB) exceeds the {MAX_UPLOAD_FILE_SIZE_MB} MB limit")
+                    f"File size ({file_size / (1024 * 1024):.2f} MB) "
+                    f"exceeds the {MAX_UPLOAD_FILE_SIZE_MB} MB limit"
+                )
             metadata, content = download_drive_file(service, file_id)
-            recorded_size = len(content)
             file_url = metadata.get('webViewLink') or file_url
             original_mime_type = metadata.get('mimeType', '')
-            exported_mime_type = {
-                'application/vnd.google-apps.document': 'application/pdf',
-                'application/vnd.google-apps.spreadsheet': 'text/csv',
-                'application/vnd.google-apps.presentation': 'application/pdf',
-            }.get(original_mime_type, original_mime_type)
+            exported_mime_type = CONSTANTS.GOOGLE_EXPORT_MIME_TYPES.get(original_mime_type, original_mime_type)
             if '.' in original_name:
                 extension = original_name.rsplit('.', 1)[-1].lower()
             else:
@@ -355,7 +451,7 @@ def process_google_drive_import(
                     f"[DriveImport] Ignoring unsupported file '{original_name}' "
                     f"(extension: '{extension or 'none'}')"
                 )
-                continue
+                return {'success': True, 'skipped': True}
 
             # Ensure the filename carries the resolved extension.
             if '.' not in original_name:
@@ -381,6 +477,7 @@ def process_google_drive_import(
             other_data = {
                 'master_tag': master_tags,
                 'original_filename': original_name,
+                'repository_id': repository_id,
             }
 
             actual_media_type = FileTypeChoices.get_mime_from_extension(extension) or FileTypeChoices.TXT.value
@@ -418,6 +515,8 @@ def process_google_drive_import(
                 file_extension=extension,
                 other_data=other_data,
             )
+            if not isinstance(ai_result, dict) or not ai_result or ai_result.get('error') or ai_result.get('success') is False:
+                raise ValueError('AI extraction failed; the file was not saved.')
             item = _merge_extraction_result(item, ai_result)
 
             result = save_view.save_single_item_with_vector_db_wait_safe(
@@ -425,70 +524,25 @@ def process_google_drive_import(
                 company_bot_id=company_bot.id,
                 user_profile=user_profile,
                 session_id=session_id,
-                bypass_similarity=False,
+                bypass_similarity=existing_media_id is not None,
+                existing_media_id=existing_media_id,
             )
-            processed_results.append(result)
-            if result.get('media_id'):
-                imported_files[str(result['media_id'])] = {'name': original_name, 'size': recorded_size}
-            if not result.get('success'):
-                failed_files.append(_failed_file_entry(result, file_id, original_name, recorded_size, file_url))
+            if file_span:
+                file_span.update(output=result)
+            return result
         except Exception as exc:
-            result = {
+            from chatbot.utils.repository_tokens import is_repository_auth_error
+            auth_failed = is_repository_auth_error(exc) or getattr(getattr(exc, 'resp', None), 'status', None) == 401
+            if file_span:
+                file_span.update(level='ERROR', status_message=str(exc))
+            return {
+                'error_code': CONSTANTS.GOOGLE_DRIVE_REAUTH_REQUIRED if auth_failed else None,
                 'success': False,
                 'filename': original_name,
-                'message': str(exc),
+                'message': CONSTANTS.GOOGLE_DRIVE_REAUTH_MESSAGE if auth_failed else str(exc),
                 'file_index': i,
                 'session_id': session_id,
             }
-            processed_results.append(result)
-            failed_files.append(_failed_file_entry(result, file_id, original_name, recorded_size, file_url))
-
-    success_count = sum(1 for result in processed_results if result.get('success'))
-    failed_count = len(processed_results) - success_count
-    # Unsupported files were skipped before processing, so they never count as failed.
-    if not success_count:
-        final_status = CONSTANTS.FAILED
-        error_message = MESSAGES.DRIVE_IMPORT_ALL_FAILED_MESSAGE
-    elif failed_count:
-        final_status = CONSTANTS.PARTIAL
-        error_message = MESSAGES.DRIVE_IMPORT_PARTIAL_MESSAGE.format(
-            failed_count=failed_count, total_count=len(processed_results)
-        )
-    else:
-        final_status = CONSTANTS.COMPLETED
-        error_message = None
-
-    repository = upsert_repository_from_drive_import(
-        folder_url=folder_url,
-        folder_meta=folder_meta,
-        company=company,
-        repository_id=repository_id,
-        status=final_status,
-        total_resources=len(all_files),
-        error_message=error_message,
-        failed_files=failed_files,
-        imported_files=imported_files,
-        created_by=user_profile,
-        updated_by=user_profile,
-    )
-    if repository:
-        # Link the saved files to the repository, so an indexing failure reported later rolls up to it
-        media_ids = [result['media_id'] for result in processed_results if result.get('media_id')]
-        Media.objects.filter(id__in=media_ids).update(repository=repository)
-        # Counts the indexing failures the Vector service reported while the import was running
-        final_status = roll_up_repository_indexing_failures(repository.id) or final_status
-
-    _set_import_status(session_id, {
-        'status': final_status,
-        'message': f'Google Drive import finished. {success_count} succeeded, {failed_count} failed.',
-        'session_id': session_id,
-        'repository_id': str(repository.id) if repository else None,
-        'results': processed_results,
-    })
-
-    return {
-        'session_id': session_id,
-        'repository_id': str(repository.id) if repository else None,
-        'successful': success_count,
-        'failed': failed_count,
-    }
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                os.unlink(tmp_path)

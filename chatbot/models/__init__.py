@@ -6,6 +6,8 @@ from .bot_vernacular_model import *
 from .media_models import *
 from .media_org_mapping_model import *
 from .repository_models import *
+from .repository_sync_models import RepositorySync
+from .repository_token_models import RepositoryToken
 from .theme_models import *
 from .profile_models import *
 from .company_models import *

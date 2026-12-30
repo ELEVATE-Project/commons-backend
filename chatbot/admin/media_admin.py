@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from django.contrib import admin, messages
 from django import forms
 from django.shortcuts import render
@@ -8,6 +10,7 @@ from chatbot.filter.custom_date_from_filter import CustomAdvanceDateFilter
 from chatbot.form.media.media_form import MediaAdminForm
 from chatbot.models import Tag, Profile, TagChoices, TagSourceChoices
 from chatbot.models.media_models import Media, KeyValue, MediaImage
+from chatbot.models.repository_models import Repository
 from chatbot.models.theme_models import MediaSecondaryTheme
 from chatbot.models.enums import FileDisplayMode, ProfileType
 from simple_history.admin import SimpleHistoryAdmin
@@ -62,6 +65,40 @@ class MediaOrganizationFilter(admin.SimpleListFilter):
         if self.value():
             return queryset.filter(organization__id=self.value())
         return queryset
+
+
+class MediaRepositoryFilter(admin.SimpleListFilter):
+    title = 'Repository'
+    parameter_name = 'repository'
+
+    def has_output(self):
+        # Keep the dropdown visible even when this user has no repositories.
+        return True
+
+    def repositories(self, request):
+        repositories = Repository.objects.all()
+        if request.user.is_superuser:
+            return repositories
+        company = get_user_company(request.user)
+        return repositories.filter(org_id=company.pk) if company else repositories.none()
+
+    def lookups(self, request, model_admin):
+        return [
+            (str(repository.pk), repository.repository_name or repository.root_link)
+            for repository in self.repositories(request).order_by('repository_name', 'id')
+        ]
+
+    def queryset(self, request, queryset):
+        if not self.value():
+            return queryset
+        try:
+            repository_id = UUID(self.value())
+        except (ValueError, TypeError, AttributeError):
+            return queryset.none()
+        return queryset.filter(
+            repository_id=repository_id,
+            repository_id__in=self.repositories(request).values('pk'),
+        )
 
 
 MEDIA_STATUS_NOT_TRACKED_LABEL = 'Not tracked'
@@ -137,6 +174,7 @@ class MediaAdmin(SimpleHistoryAdmin, admin.ModelAdmin):
         MediaIndexingStatusFilter,
         'source_provider',
         MediaOrganizationFilter,
+        MediaRepositoryFilter,
         'name',
         'media_type',
         'company_bot',
