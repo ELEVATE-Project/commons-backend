@@ -130,6 +130,26 @@
         </form>
     </div>
 </dialog>
+<dialog id="failed-files-dialog" aria-labelledby="failed-files-title">
+    <div class="failed-files-header">
+        <h2 id="failed-files-title">Upload summary &ndash; <span id="failed-files-repository"></span></h2>
+        <form method="dialog">
+            <button type="submit" class="failed-files-close" aria-label="Close">
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                    <path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+            </button>
+        </form>
+    </div>
+    <div class="failed-files-columns" aria-hidden="true" hidden>
+        <span>File</span>
+        <span>Status</span>
+    </div>
+    <div class="failed-files-body">
+        <p id="failed-files-message" role="status"></p>
+        <ul id="failed-files-list" aria-label="Files that failed" hidden></ul>
+    </div>
+</dialog>
 
 <style>
 #drive-reconnect-dialog,
@@ -561,6 +581,235 @@
 #page-info {
     font-weight: 600;
 }
+
+/* Status cell: PARTIAL gets a button that opens the files that failed */
+.status-cell-content {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+}
+
+#repositories-table .status-info-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: #6f42c1;
+    cursor: pointer;
+    transition: color .2s, transform .2s;
+}
+
+#repositories-table .status-info-btn:hover:not(:disabled) {
+    color: #59339d;
+    transform: scale(1.08);
+}
+
+#repositories-table .status-info-btn:focus-visible {
+    outline: 2px solid #6f42c1;
+    outline-offset: 2px;
+}
+
+#repositories-table .status-info-btn:disabled {
+    cursor: progress;
+    opacity: 0.6;
+}
+
+#failed-files-dialog {
+    box-sizing: border-box;
+    width: 760px;
+    max-width: calc(100% - 32px);
+    max-height: calc(100vh - 64px);
+    padding: 0;
+    border: none;
+    border-radius: 12px;
+    background: #fff;
+    color: #212529;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+}
+
+#failed-files-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+#failed-files-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.failed-files-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 22px 28px;
+    border-bottom: 1px solid #e9ecef;
+}
+
+#failed-files-title {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.3;
+    color: #212529;
+    overflow-wrap: anywhere;
+}
+
+#failed-files-dialog .failed-files-close {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: #f1f3f5;
+    color: #495057;
+    cursor: pointer;
+    transition: background .2s;
+}
+
+#failed-files-dialog .failed-files-close:hover {
+    background: #e2e6ea;
+}
+
+#failed-files-dialog .failed-files-close:focus-visible {
+    outline: 2px solid #495057;
+    outline-offset: 2px;
+}
+
+/* The column labels line up with the content of the rows: body padding + row border + row padding */
+.failed-files-columns,
+.failed-file {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    column-gap: 24px;
+    align-items: center;
+}
+
+.failed-files-columns {
+    padding: 12px 49px;
+    border-bottom: 1px solid #e9ecef;
+    color: #6c757d;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+}
+
+.failed-files-body {
+    min-height: 0;
+    overflow: auto;
+    padding: 16px 28px 24px;
+}
+
+#failed-files-message {
+    margin: 8px 0;
+    color: #6c757d;
+    font-size: 14px;
+    line-height: 1.5;
+    text-align: center;
+}
+
+#failed-files-message.failed-files-error {
+    color: #b02a37;
+}
+
+#failed-files-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* The display set above would otherwise override the hidden attribute */
+.failed-files-columns[hidden],
+#failed-files-message[hidden],
+#failed-files-list[hidden] {
+    display: none;
+}
+
+.failed-file {
+    padding: 14px 20px;
+    border: 1px solid #f1c0c5;
+    border-radius: 8px;
+    background: #fff;
+}
+
+.failed-file-info {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+}
+
+.failed-file-icon {
+    flex: none;
+    display: inline-flex;
+    color: #dc3545;
+}
+
+.failed-file-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.failed-file-name {
+    font-size: 16px;
+    font-weight: 600;
+    color: #212529;
+}
+
+a.failed-file-name,
+a.failed-file-name:visited {
+    color: #212529;
+    text-decoration: none;
+}
+
+a.failed-file-name:hover {
+    color: #0d6efd;
+    text-decoration: underline;
+}
+
+.failed-file-size {
+    color: #6c757d;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.failed-file-reason {
+    justify-self: start;
+    padding: 5px 12px;
+    border-radius: 4px;
+    background: #fdecee;
+    color: #c82333;
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+    .failed-files-columns {
+        display: none;
+    }
+
+    .failed-file {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 10px;
+    }
+
+    .failed-file-reason {
+        margin-left: 40px;
+    }
+}
 </style>
 
 
@@ -604,6 +853,109 @@ document.addEventListener('DOMContentLoaded', function () {
     let selectedRepository = null;
     let deleting = false;
     let previewing = false;
+    const failedFilesDialog = document.getElementById('failed-files-dialog');
+    const failedFilesColumns = failedFilesDialog.querySelector('.failed-files-columns');
+    const failedFilesMessage = document.getElementById('failed-files-message');
+    const failedFilesList = document.getElementById('failed-files-list');
+    const partialStatus = "{{ partial_status|escapejs }}";
+    const statusAlertIconSvg = '<svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true" focusable="false">'
+        + '<circle cx="10" cy="10" r="10" fill="currentColor"/>'
+        + '<rect x="8.9" y="4.6" width="2.2" height="7.4" rx="1.1" fill="#fff"/>'
+        + '<circle cx="10" cy="14.9" r="1.3" fill="#fff"/></svg>';
+    const warningIconSvg = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" '
+        + 'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+        + '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>'
+        + '<line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+    let loadingFailedFiles = false;
+    failedFilesDialog.addEventListener('click', event => {
+        // A click outside the dialog's content lands on the dialog itself (its backdrop)
+        if (event.target === failedFilesDialog) failedFilesDialog.close();
+    });
+    function formatFileSize(bytes) {
+        if (!Number.isFinite(bytes) || bytes <= 0) return '';
+        // Rounded up to one decimal, so a file over a size limit never reads as within it
+        for (const [unit, unitBytes] of [['MB', 1024 * 1024], ['KB', 1024]]) {
+            if (bytes >= unitBytes) return `${Math.ceil(bytes / unitBytes * 10) / 10} ${unit}`;
+        }
+        return `${bytes} B`;
+    }
+    function showFailedFilesMessage(text, isError) {
+        failedFilesMessage.textContent = text;
+        failedFilesMessage.classList.toggle('failed-files-error', Boolean(isError));
+        failedFilesMessage.hidden = false;
+        failedFilesColumns.hidden = true;
+        failedFilesList.hidden = true;
+    }
+    function renderFailedFiles(files) {
+        if (!files.length) {
+            showFailedFilesMessage('No file details were recorded for this import. ' +
+                'Imports from now on record the files that fail.');
+            return;
+        }
+        files.forEach(file => {
+            const item = document.createElement('li');
+            item.className = 'failed-file';
+
+            const info = document.createElement('div');
+            info.className = 'failed-file-info';
+            const icon = document.createElement('span');
+            icon.className = 'failed-file-icon';
+            icon.innerHTML = warningIconSvg;
+
+            const text = document.createElement('div');
+            text.className = 'failed-file-text';
+            const opensInDrive = /^https?:\/\//i.test(file.source_url || '');
+            const name = document.createElement(opensInDrive ? 'a' : 'span');
+            name.className = 'failed-file-name';
+            name.textContent = file.name || 'Unnamed file';
+            if (opensInDrive) {
+                name.href = file.source_url;
+                name.target = '_blank';
+                name.rel = 'noopener noreferrer';
+            }
+            text.appendChild(name);
+            const size = formatFileSize(file.size);
+            if (size) {
+                const sizeLabel = document.createElement('span');
+                sizeLabel.className = 'failed-file-size';
+                sizeLabel.textContent = `\u00b7 ${size}`;
+                text.append(' ', sizeLabel);
+            }
+            info.append(icon, text);
+
+            const reason = document.createElement('span');
+            reason.className = 'failed-file-reason';
+            reason.textContent = file.reason || '';
+
+            item.append(info, reason);
+            failedFilesList.appendChild(item);
+        });
+        failedFilesMessage.hidden = true;
+        failedFilesColumns.hidden = false;
+        failedFilesList.hidden = false;
+    }
+    async function showFailedFiles(repo, button) {
+        if (loadingFailedFiles || failedFilesDialog.open) return;
+        loadingFailedFiles = true;
+        button.disabled = true;
+        document.getElementById('failed-files-repository').textContent = repo.repository_name || repo.root_link || '';
+        failedFilesList.replaceChildren();
+        showFailedFilesMessage('Loading the files that failed…');
+        failedFilesDialog.showModal();
+        try {
+            const response = await fetch(`/api/repositories/${encodeURIComponent(repo.id)}/failed-files/`, {
+                headers: {'Accept': 'application/json'}
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.detail || data.error || 'Could not load the files that failed.');
+            renderFailedFiles(data.result.data);
+        } catch (error) {
+            showFailedFilesMessage(error.message, true);
+        } finally {
+            loadingFailedFiles = false;
+            button.disabled = false;
+        }
+    }
     function closeActionMenus(except = null) {
         document.querySelectorAll('.repository-actions[open]').forEach(actions => {
             if (actions !== except) actions.open = false;
@@ -834,7 +1186,23 @@ document.addEventListener('DOMContentLoaded', function () {
                 linkCell.appendChild(link);
                 row.appendChild(linkCell);
 
-                addCell(repo.status || '');
+                const statusCell = addCell('');
+                const statusContent = document.createElement('span');
+                statusContent.className = 'status-cell-content';
+                const statusText = document.createElement('span');
+                statusText.textContent = repo.status || '';
+                statusContent.appendChild(statusText);
+                if (repo.status === partialStatus) {
+                    const infoBtn = document.createElement('button');
+                    infoBtn.type = 'button';
+                    infoBtn.className = 'status-info-btn';
+                    infoBtn.setAttribute('aria-label', 'Show the files that failed to import');
+                    infoBtn.setAttribute('aria-haspopup', 'dialog');
+                    infoBtn.innerHTML = statusAlertIconSvg;
+                    infoBtn.addEventListener('click', () => showFailedFiles(repo, infoBtn));
+                    statusContent.appendChild(infoBtn);
+                }
+                statusCell.appendChild(statusContent);
                 addCell(createdAt);
                 addCell(lastSync);
 
