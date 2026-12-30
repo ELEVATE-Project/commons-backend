@@ -179,6 +179,8 @@ class GoogleDriveIntegrationView(TemplateView):
             context['user_company'] = selected_company
             context['repositories_org_id'] = selected_company.id
 
+        # The status that gets a button listing the files that failed
+        context['partial_status'] = CONSTANTS.PARTIAL
         return context
 
 
@@ -469,9 +471,15 @@ def upsert_repository_from_drive_import(
     status=CONSTANTS.COMPLETED,
     total_resources,
     error_message=None,
+    failed_files=None,
+    imported_files=None,
     created_by=None,
     updated_by=None,
 ):
+    """
+    Create or update the repository row of a Google Drive import. failed_files and imported_files replace
+    those of the last import; without them they are cleared, as when an import is queued or fails before any file.
+    """
     org_id = company.id if company else None
     if not org_id:
         return None
@@ -495,6 +503,8 @@ def upsert_repository_from_drive_import(
         'last_sync_cursor': (folder_meta or {}).get('id'),
         'last_sync_time': now,
         'last_error_message': error_message,
+        'failed_files': failed_files or [],
+        'imported_files': imported_files or {},
         'total_resources': total_resources,
         'org_name': org_name,
         'updated_by': updated_by or created_by,

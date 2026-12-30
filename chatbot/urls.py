@@ -27,7 +27,8 @@ from chatbot.views.drf_views import CompanyChatListCreateView, CompanyChatRetrie
     CompanyBotListCreateView, CompanyBotRetrieveUpdateDestroyView, ProfileListCreateView, \
     ProfileRetrieveUpdateDestroyView, ChatSessionListCreateView, ChatSessionRetrieveUpdateDestroyView, \
     ChatSessionRetrieveUpdateDestroyViewSession, BotVernacularListCreateView, BotVernacularRetrieveUpdateDestroyView, \
-    FlowImageConfigView, FlowLanguagesView, FlowConnectionInfoView, RepositoryListView, RepositoryDetailView, RepositorySyncView
+    FlowImageConfigView, FlowLanguagesView, FlowConnectionInfoView, RepositoryListView, RepositoryDetailView, \
+    RepositorySyncView, RepositoryFailedFilesView
 from chatbot.views.mitra_views import \
     create_project_view
 from chatbot.views.recommendation import generate_recommendation
@@ -99,6 +100,8 @@ urlpatterns = [
     path('api/repositories/', RepositoryListView.as_view(), name='repository-list'),
     path('api/repositories/<uuid:pk>/', RepositoryDetailView.as_view(), name='repository-detail'),
     path('api/repositories/<uuid:pk>/sync/', RepositorySyncView.as_view(), name='repository-sync'),
+    path('api/repositories/<uuid:pk>/failed-files/', RepositoryFailedFilesView.as_view(),
+         name='repository-failed-files'),
 
     path('api/save-company-chat/', save_chats_view, name="save-company-chat"),
     path('api/create-chatsession/', create_chatsession, name="create-chatsession"),

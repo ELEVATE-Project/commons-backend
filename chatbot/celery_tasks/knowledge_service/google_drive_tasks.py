@@ -76,6 +76,26 @@ def _merge_extraction_result(item, ai_result):
     return item
 
 
+def _failed_file_entry(result, file_id, file_name, file_size, file_url):
+    """
+    What the repository keeps about a file the import failed on. The reason is kept as it was raised, for
+    developers; the repository listing shows users a message in its place (chatbot.utils.repository_failures).
+    """
+    return {
+        'name': file_name,
+        'size': file_size,
+        'source_file_id': file_id,
+        'source_url': file_url,
+        'reason': (result.get('message') or '')[:CONSTANTS.MEDIA_FAILED_REASON_MAX_LENGTH],
+        # A file with a Media row was saved, so it failed when it was handed to the Vector service
+        'stage': (
+            CONSTANTS.REPOSITORY_FAILURE_STAGE_INDEXING if result.get('media_id')
+            else CONSTANTS.REPOSITORY_FAILURE_STAGE_IMPORT
+        ),
+        'media_id': result.get('media_id'),
+    }
+
+
 def _format_item_for_save(item, organization_slug):
     filename = item.get('filename') or ''
     filename_base = os.path.splitext(filename)[0] if filename else ''
@@ -295,6 +315,8 @@ def process_google_drive_import(
         save_view = BatchMediaSaveView()
         save_view._source_doc_cache = {}
         processed_results = []
+        failed_files = []
+        imported_files = {}
 
         for i, file_info in enumerate(all_files):
             result = process_drive_file(
@@ -304,6 +326,15 @@ def process_google_drive_import(
             )
             if not result.get('skipped'):
                 processed_results.append(result)
+                # The name, size and link the repository keeps for the file. Drive gives no size for
+                # native Google Docs/Sheets/Slides.
+                file_id, file_name = file_info['id'], file_info['name']
+                file_size = int(file_info.get('size') or 0) or None
+                file_url = f"{CONSTANTS.HTTPS_PROTOCOL}{CONSTANTS.GOOGLE_DRIVE_HOSTNAME}/file/d/{file_id}/view?usp=sharing"
+                if result.get('media_id'):
+                    imported_files[str(result['media_id'])] = {'name': file_name, 'size': file_size}
+                if not result.get('success'):
+                    failed_files.append(_failed_file_entry(result, file_id, file_name, file_size, file_url))
 
         success_count = sum(1 for result in processed_results if result.get('success'))
         failed_count = len(processed_results) - success_count
@@ -328,6 +359,8 @@ def process_google_drive_import(
             status=final_status,
             total_resources=len(all_files),
             error_message=error_message,
+            failed_files=failed_files,
+            imported_files=imported_files,
             created_by=user_profile,
             updated_by=user_profile,
         )
